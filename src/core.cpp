@@ -105,22 +105,16 @@ Result Core::infer(const Request &request) {
     int32_t count = 0;
     check(phono_tokenizer_encode_context(h.engine, request.history.c_str(), &rawIds, &count));
     Buffer<int32_t> ids(rawIds);
-    // The tokenizer returns ordinary tokens; the session adds BOS itself.
-    const auto contextConfig = nlohmann::json::parse(request.settings.contextJson);
-    const int limit = contextConfig.value("max_history_length",
-        contextConfig.value("max_context_length", phono_engine_pre_max_seqlen(h.engine) - 1) -
-        contextConfig.value("max_pinyin_length", phono_engine_post_max_seqlen(h.engine)) - 1);
-    std::vector<int32_t> history;
-    const int keep = std::min(count, std::max(0, limit));
-    if (keep) history.assign(ids.get() + count - keep, ids.get() + count);
+    // Pass the same surrounding-text snapshot to both calls. The core owns
+    // token limits, BOS, sliding and alignment with previously committed KV.
     int32_t empty = 0;
-    const auto *historyData = history.empty() ? &empty : history.data();
+    const auto *historyData = count ? ids.get() : &empty;
     if (request.cancelled->load()) return result;
     // get_auto finds the best matching committed KV prefix across slots.
-    auto *context = phono_context_manager_get_auto(h.manager, historyData, history.size());
+    auto *context = phono_context_manager_get_auto(h.manager, historyData, count);
     if (!context) throw std::runtime_error("Cannot obtain a phono context slot");
     // Explicit history is important even for empty documents: no stale context.
-    check(phono_session_replace_context(h.session, context, historyData, history.size()));
+    check(phono_session_replace_context(h.session, context, historyData, count));
     Generated generated;
     const auto status = phono_session_generate(h.session, context, pinyin.data(), pinyin.size(),
         nullptr, 0, cancel, request.cancelled.get(), &generated.value);
