@@ -17,7 +17,7 @@ To regenerate from the fixed source version, run `make` in that checkout, then
 The generated list is bucketed by length and sorted lexicographically.
 
 English settings are inside **Default dictionary → English dictionary**:
-enable/disable, minimum input length (default 4), maximum Levenshtein distance
+enable/disable, minimum length for both input and candidates (default 6), maximum Levenshtein distance
 (default 1, adjustable from 0 to 3), and placement before/after the
 whole model group. English selections commit directly without learning Chinese
 user words. Native segmentation suppresses English suggestions for the rest of

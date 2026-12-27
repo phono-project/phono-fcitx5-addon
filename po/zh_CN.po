@@ -146,8 +146,8 @@ msgstr "小鹤"
 msgid "Enable English words"
 msgstr "启用英文词汇"
 
-msgid "Minimum English input length"
-msgstr "英文输入最小长度"
+msgid "Minimum English word length"
+msgstr "英文输入与候选词最小长度"
 
 msgid "Show English words before model results"
 msgstr "英文词汇放在模型结果前"

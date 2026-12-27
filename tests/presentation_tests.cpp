@@ -78,6 +78,8 @@ int main() {
         EnglishDictionary english;
         std::istringstream words("hello 35\nworld 35\nhi 35\n");
         english.load(words);
+        CHECK(english.match("helloo", 6, 1).empty());
+        CHECK(english.match("helloo", 5, 1) == std::vector<std::string>{"hello"});
         CHECK(english.match("Hello", 4) == std::vector<std::string>{"Hello"});
         CHECK(english.match("hell", 4) == std::vector<std::string>{"hello"});
         CHECK(english.match("Hllo", 4) == std::vector<std::string>{"Hello"});

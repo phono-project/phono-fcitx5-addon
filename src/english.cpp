@@ -80,6 +80,7 @@ std::vector<std::string> EnglishDictionary::match(std::string input, size_t mini
     std::optional<std::tuple<int, unsigned, std::string>> best;
     const auto length = static_cast<int>(input.size());
     for (const auto &[wordLength, entries] : buckets_) {
+        if (wordLength < minimumLength) continue;
         // The difference in lengths is itself a lower bound on edit distance.
         if (std::abs(static_cast<int>(wordLength) - length) > maxDistance) continue;
         std::vector<size_t> pending{entries.size() / 2};

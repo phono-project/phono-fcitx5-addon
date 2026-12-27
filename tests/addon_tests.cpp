@@ -54,6 +54,7 @@ int main() {
         config.setValueByPath("Enabled", "True");
         config.setValueByPath("ModelDirectory", "/test/model");
         config.setValueByPath("PreferUnigramSingleSyllable", "True");
+        config.setValueByPath("DefaultDictionary/English/MinimumLength", "4");
         engine.setConfig(config);
         auto key = [&](KeySym sym, KeyStates states = KeyStates{}) {
             KeyEvent event(&ic, Key(sym, states), false);

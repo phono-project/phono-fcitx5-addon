@@ -109,9 +109,9 @@ Chinese punctuation and full-width characters use Fcitx5’s native features. Di
 
 “Enable user words” and “Show user words before model results” are enabled by default. Disable the former to stop using remembered vocabulary and ranking while retaining saved records; disable the latter to place user words after model results. “Learn from dictionary selections” independently controls new learning.
 
-中文输入中切换到英文模式，会提交已选文字及剩余原始输入。英文候选使用离线 SCOWL 词典，默认从 4 个字母开始匹配，莱文斯坦距离最多为 1；相关配置位于「默认词典」的英文子配置。默认候选来源顺序为用户词、英文、模型，随后保留未重复的原生词典候选。用户词与英文可分别放在整个模型候选组之前或之后；同侧按用户词、英文的顺序排列。详见[英文词典说明](docs/english.md)。
+中文输入中切换到英文模式，会提交已选文字及剩余原始输入。英文候选使用离线 SCOWL 词典，默认要求输入和候选词均至少有 6 个字母，莱文斯坦距离最多为 1；相关配置位于「默认词典」的英文子配置。默认候选来源顺序为用户词、英文、模型，随后保留未重复的原生词典候选。用户词与英文可分别放在整个模型候选组之前或之后；同侧按用户词、英文的顺序排列。详见[英文词典说明](docs/english.md)。
 
-Switching to English mode commits selected text and remaining raw input. Offline SCOWL English candidates start at four letters with a maximum Levenshtein distance of one by default; options are nested under Default dictionary. The default source order is user words, English, then model results, followed by remaining native dictionary candidates. User words and English can each appear before or after the complete model group; sources on the same side retain user-word then English order. See the [English dictionary guide](docs/english.md).
+Switching to English mode commits selected text and remaining raw input. Offline SCOWL English matching requires at least six letters in both input and candidate by default with a maximum Levenshtein distance of one by default; options are nested under Default dictionary. The default source order is user words, English, then model results, followed by remaining native dictionary candidates. User words and English can each appear before or after the complete model group; sources on the same side retain user-word then English order. See the [English dictionary guide](docs/english.md).
 
 ## 上文与隐私 / Context and privacy
 
