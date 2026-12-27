@@ -36,31 +36,20 @@ For macOS ARM64, follow the [experimental macOS installation guide](docs/macos.m
 
 ### 下载模型并启用 / Download a model and enable Phono
 
-1. 下载并保存完整的 v2.2 模型包：[w4a8](https://huggingface.co/afirelily/phonop2c_v2_2_base_w4a8_model) 或 [w8a8](https://huggingface.co/afirelily/phonop2c_v2_2_base_w8a8_model)。如已安装 Hugging Face CLI，可执行：
+1. 从 [ModelScope](https://modelscope.cn/models/afirelily/Phono-P2C) 或 [Hugging Face](https://huggingface.co/afirelily/Phono-P2C) 下载下列两个包，使用支持 ZIP/Zstandard 的工具分别解压到独立目录。旧版 v2.2 模型需继续使用旧版插件。
 
-   Download either complete v2.2 model package: [w4a8](https://huggingface.co/afirelily/phonop2c_v2_2_base_w4a8_model) or [w8a8](https://huggingface.co/afirelily/phonop2c_v2_2_base_w8a8_model). If you have the Hugging Face CLI installed, run:
+   Download both packages from either mirror above and extract each into its own directory with a ZIP/Zstandard-capable tool. Keep the previous addon for v2.2 models.
 
-   ```sh
-   hf download afirelily/phonop2c_v2_2_base_w4a8_model --local-dir ./phonop2c_v2_2_base_w4a8_model
-   # 或选择 w8a8 / Or choose w8a8
-   hf download afirelily/phonop2c_v2_2_base_w8a8_model --local-dir ./phonop2c_v2_2_base_w8a8_model
-   ```
+   - 模型 / Model (3.0) — `models/phono-model-beta01-rvq96-3.zip`
+   - 基础词典 / Base dictionary (1.0) — `dictionaries/phono-dict-base-v3-3.zip`
 
 2. 重新启动 Fcitx5，打开桌面的 Fcitx5 配置工具，添加「Phono - 拼音输入」或「Phono - 双拼输入」。KDE Wayland 下建议注销并重新登录。
 
    Restart Fcitx5, open your desktop’s Fcitx5 configuration tool, and add “Phono - Pinyin Input” or “Phono - Shuangpin Input”. On KDE Wayland, logging out and back in is recommended.
 
-3. 打开 Phono 配置，将「模型包目录」设为下载目录的绝对路径。该目录应直接包含 `config.json`、`bins/` 和 `vocabs/`。保持「启用 Phono 模型」开启；使用双拼时，选择自己的双拼方案（默认小鹤）。
+3. 在 Phono 配置中填写「模型包目录」，并将基础词典目录加入「词典包目录列表」。每个目录的根部都应包含 `manifest.json`。可添加多个兼容词典，也可留空列表关闭静态召回。模型候选数默认为 3，可调范围为 1–256。模型或词典加载失败时保留传统候选。
 
-   In Phono settings, set “Model package directory” to the absolute path of the downloaded directory. It must directly contain `config.json`, `bins/`, and `vocabs/`. Leave “Enable Phono model” enabled. For Shuangpin, select your scheme (Xiaohe by default).
-
-> 建议将模型保存在固定目录，移动后需更新「模型包目录」。
->
-> Keep the model in a permanent directory; update “Model package directory” if you move it.
-
-模型未配置、被禁用或加载失败时，仍可使用词典候选。配置在 Fcitx5 中保存后生效，无需修改模型包内的 `config.json`。
-
-Dictionary candidates remain available when the model is unconfigured, disabled, or fails to load. Save settings in Fcitx5 to apply them; you do not need to edit the model package’s `config.json`.
+   Set “Model package directory” and add the base dictionary under “Dictionary package directories”. Each directory must directly contain `manifest.json`. Add more compatible dictionaries or leave the list empty to disable static retrieval. Model beam size defaults to 3 and accepts 1–256. Traditional candidates remain available if loading fails.
 
 Linux 上的 Phono 配置通常保存在 `~/.config/fcitx5/conf/phono.conf`，用户词典和历史在 `~/.local/share/fcitx5/phono/`；设置了 `XDG_CONFIG_HOME` 或 `XDG_DATA_HOME` 时使用对应目录。模型目录由用户选择，不属于这些配置目录，也不会随安装包更新。
 
@@ -72,9 +61,9 @@ On Linux, Phono settings normally live in `~/.config/fcitx5/conf/phono.conf`, wi
 
 “Show preedit” is disabled by default, hiding uncommitted text in the application input field while keeping pinyin in the candidate window. When enabled, applications that support embedded preedit display the text in the input field instead of duplicating the pinyin in the candidate window; other applications continue to show it in the candidate window.
 
-输入拼音后，词典候选立即显示；模型生成的整句候选随后加入，通常为 3 个；用户词和英文的前后置设置决定模型组的位置。与模型候选文本重复的词典项会去除，其余词典候选仍可选择。浏览候选期间，列表停止异步替换。
+输入拼音后先显示传统候选，模型结果就绪后合并。默认权重为模型 100、用户词 40、英文 20、传统词典 0。相同上屏文本且消耗相同输入的候选按来源累加权重，同分时依次比较用户词频序、模型序、英文序及传统词典序。翻页或移动光标时冻结列表。
 
-Dictionary candidates appear immediately as you type. Model sentence candidates are added when ready, usually three; user-word and English placement settings determine the position of the model group. Dictionary entries with the same text as model candidates are omitted; the remaining dictionary candidates stay available. The list stops updating asynchronously while you browse it.
+Traditional candidates appear first while the model runs. Default weights are 100 for model results, 40 for user words, 20 for English and 0 for the traditional dictionary. Matches with identical committed text and input consumption combine their source weights. Ties follow user frequency, model, English and traditional order. Navigation freezes the list.
 
 拆词时，模型默认将已选文字接在上文之后，只为剩余拼音生成候选。选择模型候选后，整句一次上屏。关闭「拆词时继续使用模型」可逐词使用词典候选。拼音光标位于中间时仍只使用词典。
 
@@ -101,17 +90,23 @@ Shuangpin supports Natural Code, Microsoft, Purple Light, Smart ABC, Chinese Sta
 
 Chinese punctuation and full-width characters use native Fcitx5 features. With dictionary learning enabled, “Learn phrases completed during segmentation” defaults to on. A model completion can finish a learned phrase when its reading is known. Direct model selections and phrases containing any selection made while waiting for the model commit without learning. Paging and cursor navigation preserve the displayed list’s learning eligibility.
 
-「仅精确匹配时优先用户词」默认开启：用户词只匹配输入前缀、简拼或未完成音节时，排在模型结果之后。关闭后可优先显示前缀用户词；多字输入中的单字记忆始终不前置。高亮用户词后按 Delete 可删除记忆并重新生成候选，全拼和双拼共用学习记录。
+### 用户词 / User words
 
-“Prioritize user words only for exact matches” is enabled by default. User words matching a prefix, abbreviation, or unfinished syllable follow model results. Disabling it allows prefix user words to lead; single-character memories never receive priority for longer input. Highlight a user word and press Delete to forget it and regenerate candidates. Pinyin and shuangpin share learning records.
+首次使用时将 `learning.json`（缺失时读取旧 `user.dict`）迁移到同目录的 `user.sqlite3`，保留原文件。升级时沿用旧版显式排序偏好。关闭用户词召回会停止学习，保留记录。仅规则模式使用 libime，仅模型模式使用编码索引，混合模式默认同时使用两者。关闭选词学习仍可召回已有词条。高亮规则命中的用户词按 Delete 只删除用户记录，即使该词也来自模型。
 
-「启用用户词」和「用户词排在模型结果之前」默认开启。关闭前者后，不使用用户词和记忆排序，保留已有记录；关闭后者后，用户词排在模型结果之后。「学习词典选择」独立控制是否继续学习新词。
+On first use, Phono imports `learning.json` or the older `user.dict` into `user.sqlite3` in the same directory, leaving the original untouched. Explicit legacy ordering preferences carry over. Disabled mode stops learning and recall without erasing records. Rules only uses libime, Model only uses the encoded index, and Hybrid (default) uses both. Turning off learning still permits recall. Delete removes a highlighted rule match from the user lexicon even when the model also predicted it.
 
-“Enable user words” and “Show user words before model results” are enabled by default. Disable the former to stop using remembered vocabulary and ranking while retaining saved records; disable the latter to place user words after model results. “Learn from dictionary selections” independently controls new learning.
+规则候选立即更新，词库更改由工作线程依次保存。保存失败会提示并恢复该词最后成功保存的状态。正常退出会等待保存完成，异常退出可能丢失尚未写入的更改。
 
-中文输入中切换到英文模式，会提交已选文字及剩余原始输入。英文候选使用离线 SCOWL 词典，默认要求输入和候选词均至少有 6 个字母，莱文斯坦距离最多为 1；相关配置位于「默认词典」的英文子配置。默认候选来源顺序为用户词、英文、模型，随后保留未重复的原生词典候选。用户词与英文可分别放在整个模型候选组之前或之后；同侧按用户词、英文的顺序排列。详见[英文词典说明](docs/english.md)。
+Rule candidates update immediately. The worker saves edits in order. If a write fails, Phono reports the error and restores the last saved state for that entry. Normal shutdown waits for pending writes. A crash can lose unsaved edits.
 
-Switching to English mode commits selected text and remaining raw input. Offline SCOWL English matching requires at least six letters in both input and candidate by default with a maximum Levenshtein distance of one by default; options are nested under Default dictionary. The default source order is user words, English, then model results, followed by remaining native dictionary candidates. User words and English can each appear before or after the complete model group; sources on the same side retain user-word then English order. See the [English dictionary guide](docs/english.md).
+首次模型推理时绑定词库。切换到不兼容的模型后自动重新编码，期间仍可用规则召回。输入面板显示编码进度，重新打开配置可查看最新计数，勾选「暂停用户词编码」可中断，取消勾选后续编。无法编码的记录保留原文和读音。字音数量不对应等无法加入 libime 的记录可用完整拼音精确匹配，例如 `ai'zhu'shou` 输入 `aizhushou` 选出「AI助手」。不自动推测字母读音。RVQ96 的输出字表不含 ASCII 字母和数字，即使编码成功，也需要规则召回来输入原样混排的词。
+
+The first model request binds the lexicon. Switching to an incompatible model triggers background re-encoding while rule matches remain available. The candidate panel shows progress. Reopen settings to see updated counts or toggle “Pause user word encoding” to stop and resume. Unsupported entries retain their text and readings. Records that cannot enter libime, such as mismatched syllable and character counts, support exact full-pinyin lookup. For example, type `aizhushou` for “AI助手” stored with `ai'zhu'shou`. Letter pronunciations are never guessed. RVQ96 cannot output ASCII letters or digits, so mixed words need rule recall even if encoding succeeds.
+
+英文模式切换会提交已选文字和剩余原文。离线英文匹配默认要求输入和候选均至少 6 个字母，最大编辑距离为 1。详见[英文词典](docs/english.md)。
+
+Switching to English commits selected text and remaining raw input. Offline English matching defaults to at least six letters in both input and candidate, with edit distance up to one. See the [English dictionary guide](docs/english.md).
 
 ## 上文与隐私 / Context and privacy
 
@@ -155,7 +150,7 @@ pixi install --locked
 pixi run fetch-core
 pixi run test
 # 使用显式模型目录验证推理 / Test inference with an explicit model directory
-PHONO_TEST_MODEL_DIR=/absolute/path/to/model pixi run test
+PHONO_TEST_MODEL_DIR=/absolute/path/to/model PHONO_TEST_DICTIONARY_DIR=/absolute/path/to/base pixi run test
 ```
 
 SDK 下载到 `.sdk/phono-core`，下载程序校验 SDK 的 SHA-256、版本、构建提交、库摘要与架构。测试的配置和用户词典写入构建目录内的隔离环境，日常测试无需模型。使用其他已安装 SDK 时可执行 `PHONO_SDK_PREFIX=/absolute/path/to/sdk pixi run test`；直接调用 CMake 时使用 `-DPHONO_SDK_PREFIX=...` 或 `CMAKE_PREFIX_PATH`。
