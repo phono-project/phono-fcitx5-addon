@@ -9,11 +9,11 @@
   },
   "boost": {
     "url": "https://github.com/fcitx-contrib/fcitx5-prebuilder/releases/download/macos/boost-arm64.tar.bz2",
-    "sha256": "7bfe7fa33a0231a7fbd9579448e2c8002edf3878654c57c46edf393820eafb9e"
+    "sha256": "ab230330f2ebe3ed67bef4c4d9ad1f06e981bb00fa3cf405ecf5f7af9f4d3417"
   },
   "zstd": {
     "url": "https://github.com/fcitx-contrib/fcitx5-prebuilder/releases/download/macos/zstd-arm64.tar.bz2",
-    "sha256": "0be136f6833fde6918df2db47a6100fd9f4e38b6ab34ea5334da6731aff923d6"
+    "sha256": "ace47e325e29ab7ad45420f04a476d7e027a8aa47fbbe71ff875b5d0b25727b7"
   },
   "chinese-data": {
     "url": "https://github.com/fcitx-contrib/fcitx5-plugins/releases/download/macos-0.4.2/chinese-addons-any.tar.bz2",
@@ -28,11 +28,11 @@
     "sha256": "9244e9cf8bd5df723d7f01d0b7abc579e23e6850ffe0bb6336a6e7f56ba2aca8"
   },
   "boost-license": {
-    "url": "https://raw.githubusercontent.com/boostorg/boost/boost-1.92.0/LICENSE_1_0.txt",
+    "url": "https://raw.githubusercontent.com/boostorg/boost/boost-1.93.0/LICENSE_1_0.txt",
     "sha256": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566"
   },
   "zstd-license": {
-    "url": "https://raw.githubusercontent.com/facebook/zstd/v1.5.7/LICENSE",
+    "url": "https://raw.githubusercontent.com/facebook/zstd/v1.6.0/LICENSE",
     "sha256": "7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8"
   }
 }

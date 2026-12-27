@@ -28,14 +28,22 @@ def run(arguments, **kwargs):
 
 
 def download(name: str, asset: dict, downloads: Path) -> Path:
+    def digest(path: Path) -> str:
+        with path.open('rb') as stream:
+            return hashlib.file_digest(stream, 'sha256').hexdigest()
+
     archive = downloads / name
-    if not archive.exists():
-        temporary = archive.with_suffix('.download')
+    expected = asset['sha256']
+    if archive.is_file() and digest(archive) == expected:
+        return archive
+    # A previous SDK lock may have cached a different asset under the same name.
+    with tempfile.TemporaryDirectory(dir=downloads) as directory:
+        temporary = Path(directory) / name
         urllib.request.urlretrieve(asset['url'], temporary)
+        actual = digest(temporary)
+        if actual != expected:
+            raise ValueError(f'Dependency checksum mismatch: {name} (expected {expected}, got {actual})')
         temporary.replace(archive)
-    with archive.open('rb') as stream:
-        if hashlib.file_digest(stream, 'sha256').hexdigest() != asset['sha256']:
-            raise ValueError(f'Dependency checksum mismatch: {archive}')
     return archive
 
 

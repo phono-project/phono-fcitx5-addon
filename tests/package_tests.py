@@ -1,5 +1,6 @@
 """Regression checks for directory modes in staging trees and native packages."""
 from pathlib import Path
+import hashlib
 import io
 import json
 import shutil
@@ -140,6 +141,22 @@ class PackagePermissions(unittest.TestCase):
 
 
 class MacPluginArchive(unittest.TestCase):
+    def test_sdk_cache_replaces_only_verified_downloads(self):
+        with tempfile.TemporaryDirectory(dir=Path.cwd()) as temporary:
+            root = Path(temporary)
+            archive = root / 'boost'
+            archive.write_bytes(b'old')
+            source = root / 'upstream'
+            asset = {'url': source.as_uri(), 'sha256': hashlib.sha256(b'new').hexdigest()}
+            source.write_bytes(b'unexpected')
+            with self.assertRaisesRegex(ValueError, 'checksum mismatch'):
+                ci_build_macos.download('boost', asset, root)
+            self.assertEqual(archive.read_bytes(), b'old')
+            source.write_bytes(b'new')
+            self.assertEqual(ci_build_macos.download('boost', asset, root).read_bytes(), b'new')
+            source.unlink()
+            self.assertEqual(ci_build_macos.download('boost', asset, root), archive)
+
     def test_archive_preserves_plugin_layout_and_rejects_sdk_payload(self):
         with tempfile.TemporaryDirectory(dir=Path.cwd()) as temporary:
             root = Path(temporary)
