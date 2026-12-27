@@ -20,8 +20,8 @@ English settings are inside **Default dictionary → English dictionary**:
 enable/disable, minimum length for both input and candidates (default 6), maximum Levenshtein distance
 (default 1, adjustable from 0 to 3), and placement before/after the
 whole model group. English selections commit directly without learning Chinese
-user words. Native segmentation suppresses English suggestions for the rest of
-the composition, just like model suggestions.
+user words. English suggestions are hidden while a prefix is selected, even when
+model completions are enabled.
 
 Extra sources append to stable before-model and after-model lists. User words
 register first, then English words; both default to before-model. They therefore

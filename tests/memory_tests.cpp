@@ -31,7 +31,13 @@ void run(int phase, int scenario = 0) {
     Instance instance(2, argv);
     instance.addonManager().registerDefaultLoader(nullptr);
     instance.initialize();
-    Engine engine(&instance, [phase](const Request &) {
+    Engine engine(&instance, [phase](const Request &request) {
+        if (phase == 6 && request.history == "前倪" &&
+            (request.pinyin == "haom" || request.pinyin == "hcma")) {
+            Result result{{"豪马"}, {}, 1};
+            result.segments = {"hao", request.explicitSyllables ? "ma" : "m"};
+            return result;
+        }
         return phase == 5 ? Result{{"模型", "模型二"}, {}, 3} : Result{{"倪好嘛", "模型"}, {}, 3};
     });
     Context ic(instance.inputContextManager());
@@ -60,18 +66,51 @@ void run(int phase, int scenario = 0) {
             if (candidates[i].toString() == text) { engine.select(&ic, state->generation, false, i); return; }
         throw std::runtime_error("missing phrase component: " + text);
     };
-    auto waitModel = [&] {
+    auto waitModel = [&](std::function<void()> afterPrefix = {}) {
         const auto deadline = now(CLOCK_MONOTONIC) + 2000000;
         bool ready = false;
         auto timer = instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC, now(CLOCK_MONOTONIC), 0,
             [&](EventSourceTime *timer, uint64_t) {
+                if (afterPrefix && !state->beams.empty()) {
+                    afterPrefix();
+                    afterPrefix = {};
+                }
                 ready = !state->beams.empty();
                 if (ready || now(CLOCK_MONOTONIC) > deadline) { instance.eventLoop().exit(); return false; }
                 timer->setTime(now(CLOCK_MONOTONIC) + 2000); timer->setOneShot(); return true;
             });
         instance.eventLoop().exec(); CHECK(ready);
     };
-    if (phase == 5) {
+    if (phase == 6) {
+        config.setValueByPath("Enabled", "True");
+        config.setValueByPath("ModelDirectory", "/test/model");
+        config.setValueByPath("LearnSplitWords", scenario == 2 ? "False" : "True");
+        engine.setConfig(config);
+        const bool pairs = scenario == 3;
+        InputMethodEntry mode(pairs ? "phono-shuangpin" : "phono", "Phono", "zh_CN", "phono");
+        InputContextEvent activated(&ic, EventType::InputContextFocusIn);
+        engine.activate(mode, activated);
+        state->localHistory = "前";
+        if (scenario == 4) {
+            type("ni");
+            key(FcitxKey_Down); // Freeze the pending list before selecting.
+            choose("倪");
+            CHECK(ic.committed == "倪");
+            return;
+        }
+        type(pairs ? "nihcma" : "nihaom");
+        auto prefix = [&] {
+            choose("倪");
+            CHECK(state->splitting && state->awaitingModel);
+            CHECK(state->localHistory == "前");
+        };
+        if (scenario == 1) { prefix(); waitModel(); }
+        else waitModel(prefix);
+        CHECK(first() == "豪马");
+        key(FcitxKey_space);
+        CHECK(ic.committed == "倪豪马");
+        CHECK(state->localHistory == "前倪豪马");
+    } else if (phase == 5) {
         type("nihaoma"); choose("倪"); choose("好"); choose("嘛");
         const bool pairs = scenario & 4, enabled = scenario & 2, firstWord = scenario & 1;
         InputMethodEntry mode(pairs ? "phono-shuangpin" : "phono", "Phono", "zh_CN", "phono");
@@ -183,6 +222,18 @@ int main() {
     try {
         const auto file = std::filesystem::path(std::getenv("XDG_DATA_HOME")) / "fcitx5/phono/learning.json";
         std::filesystem::remove(file);
+        for (int scenario = 0; scenario < 5; ++scenario) {
+            run(6, scenario);
+            if (scenario == 0 || scenario == 3) {
+                std::ifstream in(file);
+                const auto words = nlohmann::json::parse(in).at("selections");
+                CHECK(words.size() == 1 && words.at("ni'hao'ma\t倪豪马") == 1);
+            } else if (std::filesystem::exists(file)) {
+                std::ifstream in(file);
+                CHECK(nlohmann::json::parse(in).at("selections").empty());
+            }
+            std::filesystem::remove(file);
+        }
         // A small isolated dictionary makes user/model/English collisions
         // deterministic for both pinyin and shuangpin in the existing matrix.
         const auto english = file.parent_path() / "english.tsv";

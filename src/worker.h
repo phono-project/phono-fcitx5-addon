@@ -50,6 +50,7 @@ struct Result {
     int beamSize = 0;
     std::vector<InvalidInput> invalid;
     bool usedSegmentation = false;
+    std::vector<std::string> segments;
 };
 
 // All core handles live on this single worker. No UI object crosses threads.

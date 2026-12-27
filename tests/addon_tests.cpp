@@ -51,6 +51,7 @@ int main() {
         ic.focusIn();
         InputMethodEntry entry("phono", "Phono", "zh_CN", "phono");
         RawConfig config;
+        config.setValueByPath("ModelInSplitMode", "False");
         config.setValueByPath("Enabled", "True");
         config.setValueByPath("ModelDirectory", "/test/model");
         config.setValueByPath("PreferUnigramSingleSyllable", "True");

@@ -76,9 +76,9 @@ On Linux, Phono settings normally live in `~/.config/fcitx5/conf/phono.conf`, wi
 
 Dictionary candidates appear immediately as you type. Model sentence candidates are added when ready, usually three; user-word and English placement settings determine the position of the model group. Dictionary entries with the same text as model candidates are omitted; the remaining dictionary candidates stay available. The list stops updating asynchronously while you browse it.
 
-选择模型候选会提交整句。选择词典候选后，可以继续逐词选择；本轮提交或清空后恢复模型候选。将拼音光标移到中间编辑时，使用词典候选。
+拆词时，模型默认将已选文字接在上文之后，只为剩余拼音生成候选。选择模型候选后，整句一次上屏。关闭「拆词时继续使用模型」可逐词使用词典候选。拼音光标位于中间时仍只使用词典。
 
-Selecting a model candidate commits the sentence. Selecting a dictionary candidate lets you continue word by word; model candidates resume after the composition is committed or cleared. Editing with the pinyin cursor in the middle uses dictionary candidates.
+By default, the model uses the selected prefix as additional context and generates candidates for the remaining pinyin. Selecting a model completion commits the whole phrase once. Turn off “Use the model during segmentation” for dictionary-only segmentation. Editing in the middle still uses dictionary candidates.
 
 | 按键 / Key | 操作 / Action |
 | --- | --- |
@@ -97,9 +97,9 @@ Selecting a model candidate commits the sentence. Selecting a dictionary candida
 
 Shuangpin supports Natural Code, Microsoft, Purple Light, Smart ABC, Chinese Star, Pinyin Jiajia, and Xiaohe. It converts syllables using the selected scheme without guessing or correcting mistyped keys. Invalid two-key pairs are split to retain recognizable syllables or initials. Unrecognized characters follow the “Invalid input” setting: pass through unchanged by default, or show struck-out text that is removed on commit.
 
-中文标点和全角字符通过 Fcitx5 的原生功能处理。词典选词可学习，Phono 的用户词典独立保存；模型候选不参与词典学习。
+中文标点和全角字符通过 Fcitx5 的原生功能处理。开启词典选词学习时，「将拆词完成的整句加入用户词典」默认开启。用模型补全也可学习读音明确的整句。直接选择整句模型候选、或在等待模型时选择了任意一段，都只上屏、不学习。翻页或移动候选光标不会改变当前列表的学习资格。
 
-Chinese punctuation and full-width characters use Fcitx5’s native features. Dictionary selections can be learned and are stored in Phono’s separate user dictionary; model candidates do not contribute to dictionary learning.
+Chinese punctuation and full-width characters use native Fcitx5 features. With dictionary learning enabled, “Learn phrases completed during segmentation” defaults to on. A model completion can finish a learned phrase when its reading is known. Direct model selections and phrases containing any selection made while waiting for the model commit without learning. Paging and cursor navigation preserve the displayed list’s learning eligibility.
 
 「仅精确匹配时优先用户词」默认开启：用户词只匹配输入前缀、简拼或未完成音节时，排在模型结果之后。关闭后可优先显示前缀用户词；多字输入中的单字记忆始终不前置。高亮用户词后按 Delete 可删除记忆并重新生成候选，全拼和双拼共用学习记录。
 

@@ -201,7 +201,7 @@ Engine::Engine(Instance *instance, Worker::Inference inference)
                     << " action=" << action
                     << " leftChars=" << (prefix ? utf8::length(*prefix) : 0)
                     << " pending=" << s->pendingPrefixes.size();
-                update(ic, true);
+                update(ic);
             }
         }));
     watchers_.push_back(instance_->watchEvent(EventType::InputContextCapabilityChanged,
@@ -215,7 +215,7 @@ Engine::Engine(Instance *instance, Worker::Inference inference)
             }
             const auto *entry = instance_->inputMethodEntry(ic);
             if (phonoEntry(entry)) {
-                update(ic, true);
+                update(ic);
             }
         }));
 }
@@ -406,14 +406,15 @@ void Engine::render(InputContext *ic) {
     ic->updatePreedit();
     ic->updateUserInterface(UserInterfaceComponent::InputPanel);
 }
-void Engine::update(InputContext *ic, bool infer) {
+void Engine::update(InputContext *ic) {
     auto *s = state(ic);
     if (sensitive(ic)) { s->localHistory.clear(); s->clearPendingHistory(); }
-    if (s->pinyin.empty()) s->splitting = false;
-    const bool eligible = infer && *config_.enabled && !s->pinyin.empty() &&
-        !s->splitting && s->pinyin.selectedLength() == 0 &&
+    s->splitting = s->pinyin.selectedLength() != 0;
+    if (s->pinyin.selectedLength() < s->firstEarlySelection) s->firstEarlySelection = 0;
+    const bool eligible = *config_.enabled && !s->pinyin.empty() &&
+        (!s->splitting || *config_.modelInSplitMode) &&
         s->pinyin.cursor() == s->pinyin.size() &&
-        s->pinyin.size() <= static_cast<size_t>(*config_.maxChars) && !sensitive(ic) && ic->hasFocus();
+        s->pinyin.size() - s->pinyin.selectedLength() <= static_cast<size_t>(*config_.maxChars) && !sensitive(ic) && ic->hasFocus();
     UpdateSnapshot snapshot{s->pinyin.userInput(), s->pinyin.selectedSentence(),
                             eligible ? history(ic) : std::string{}, s->pinyin.cursor(),
                             s->pinyin.selectedLength(), s->splitting, eligible};
@@ -423,15 +424,16 @@ void Engine::update(InputContext *ic, bool infer) {
     if (s->lastUpdate && *s->lastUpdate == snapshot) return;
     s->invalidate();
     s->lastUpdate = std::move(snapshot);
-    if (eligible && *config_.preferUnigram && s->lastUpdate->history.empty()) rankUnigram(s);
+    if (eligible && !s->splitting && *config_.preferUnigram && s->lastUpdate->history.empty()) rankUnigram(s);
     if (eligible && s->unigramIndices.empty() && config_.model->empty())
         s->error = _("Set the model package directory in Phono settings");
+    s->awaitingModel = eligible && s->unigramIndices.empty() && !config_.model->empty();
     render(ic);
-    if (!eligible || !s->unigramIndices.empty() || config_.model->empty()) return;
+    if (!s->awaitingModel) return;
     Request request;
     request.contextId = s->id;
-    request.pinyin = s->pinyin.userInput();
-    request.history = s->lastUpdate->history;
+    request.pinyin = s->pinyin.userInput().substr(s->pinyin.selectedLength());
+    request.history = s->lastUpdate->history + s->lastUpdate->selected;
     FCITX_LOGC(contextLog, Debug) << "request id=" << s->id << " frontend=" << ic->frontend()
         << " source=" << (s->pendingHistory ? "pending" :
             (*config_.surrounding && applicationHistory(ic, *config_.historyChars) ? "application" : "cached-local"))
@@ -462,7 +464,9 @@ void Engine::update(InputContext *ic, bool infer) {
                     if (!alive->load() || cancelled->load() || !reference.isValid()) return;
                     auto *ic = reference.get();
                     auto *s = state(ic);
-                    if (s->generation != generation || s->splitting || !ic->hasFocus() || sensitive(ic)) return;
+                    if (s->generation != generation || !ic->hasFocus() || sensitive(ic)) return;
+                    s->awaitingModel = false;
+                    s->segments = std::move(result.segments);
                     s->beams = std::move(result.candidates);
                     s->invalid = std::move(result.invalid);
                     if (!result.error.empty()) {
@@ -473,22 +477,20 @@ void Engine::update(InputContext *ic, bool infer) {
                 });
         });
 }
-void Engine::commit(InputContext *ic, const std::string &text, bool learn) {
+void Engine::commit(InputContext *ic, const std::string &text, const std::string &pinyin) {
     auto *s = state(ic);
     const auto priorHistory = history(ic);
     s->invalidate();
-    if (learn && *config_.learning && !sensitive(ic)) {
-        const auto pinyin = s->pinyin.selectedFullPinyin();
-        if (!pinyin.empty()) {
-            auto &count = learned_[pinyin + "\t" + text];
-            count = std::min(count + 1, uint32_t(100000));
-            ime_->dict()->addWord(libime::PinyinDictionary::UserDict, pinyin, text);
-            saveLearning();
-        }
+    if (!pinyin.empty() && *config_.learning && !sensitive(ic)) {
+        auto &count = learned_[pinyin + "\t" + text];
+        count = std::min(count + 1, uint32_t(100000));
+        ime_->dict()->addWord(libime::PinyinDictionary::UserDict, pinyin, text);
+        saveLearning();
     }
     recordCommitHistory(ic, priorHistory, text);
     s->pinyin.clear();
     s->splitting = false;
+    s->firstEarlySelection = 0;
     ic->commitString(text);
     render(ic);
 }
@@ -496,22 +498,75 @@ void Engine::selectEnglish(InputContext *ic, uint64_t generation, size_t index) 
     auto *s = state(ic);
     if (s->generation != generation || s->splitting || index >= s->english.size()) return;
     const auto text = s->english[index];
-    commit(ic, text, false);
+    commit(ic, text);
 }
+// Only resolve readings on selection. A model completion can be absent from
+// the dictionary even when each abbreviated syllable has a known reading.
+static std::string completionReading(const State &state, const std::string &text) {
+    if (!state.invalid.empty() || text.empty()) return {};
+    for (const auto &word : state.pinyin.candidatesToCursor()) {
+        if (!word.sentence().empty() && word.sentence().back()->to()->index() == state.pinyin.size() &&
+            word.toString() == text)
+            return state.pinyin.candidateFullPinyin(word);
+    }
+    if (state.segments.size() != utf8::lengthValidated(text)) return {};
+    std::string result;
+    auto begin = text.begin();
+    for (const auto &segment : state.segments) {
+        if (segment.empty()) return {};
+        auto end = utf8::nextNChar(begin, 1);
+        std::string reading;
+        for (const auto &[initial, finals] : libime::PinyinEncoder::stringToSyllables(
+                 segment, libime::PinyinFuzzyFlag::None))
+            for (const auto &[final, fuzzy] : finals)
+                if (initial != libime::PinyinInitial::Invalid && final != libime::PinyinFinal::Invalid &&
+                    libime::PinyinSyllable(initial, final).toString() == segment)
+                    reading = segment;
+        if (reading.empty()) {
+            libime::PinyinContext lookup(state.pinyin.ime());
+            lookup.type(segment);
+            const std::string character(begin, end);
+            for (const auto &word : lookup.candidates()) {
+                if (word.toString() == character) {
+                    reading = lookup.candidateFullPinyin(word);
+                    break;
+                }
+            }
+        }
+        if (reading.empty()) return {};
+        if (!result.empty()) result += "'";
+        result += reading;
+        begin = end;
+    }
+    return result;
+}
+
 void Engine::select(InputContext *ic, uint64_t generation, bool model, size_t index) {
     auto *s = state(ic);
     if (s->generation != generation) return;
+    const bool learn = *config_.learning && !s->firstEarlySelection && !s->awaitingModel &&
+        (!s->splitting || *config_.learnSplitWords) && !sensitive(ic);
     if (model) {
-        if (s->splitting || index >= s->beams.size()) return;
+        if (index >= s->beams.size()) return;
         const auto text = presentCandidate(s->beams[index], s->invalid, *config_.invalidInput).committed;
-        commit(ic, text, false);
+        std::string reading;
+        if (learn && s->splitting) {
+            const auto suffix = completionReading(*s, text);
+            const auto prefix = s->pinyin.selectedFullPinyin();
+            if (!prefix.empty() && !suffix.empty()) reading = prefix + "'" + suffix;
+        }
+        commit(ic, s->pinyin.selectedSentence() + text, reading);
     } else {
         if (index >= s->pinyin.candidatesToCursor().size()) return;
-        s->splitting = true;
+        const bool early = s->awaitingModel;
         s->invalidate();
         s->pinyin.selectCandidatesToCursor(index);
-        if (s->pinyin.selected()) commit(ic, s->pinyin.selectedSentence(), true);
-        else update(ic, false);
+        if (s->pinyin.selected()) {
+            commit(ic, s->pinyin.selectedSentence(), learn ? s->pinyin.selectedFullPinyin() : std::string{});
+        } else {
+            if (early && !s->firstEarlySelection) s->firstEarlySelection = s->pinyin.selectedLength();
+            update(ic);
+        }
     }
 }
 void Engine::keyEvent(const InputMethodEntry &, KeyEvent &event) {
@@ -554,7 +609,7 @@ void Engine::keyEvent(const InputMethodEntry &, KeyEvent &event) {
          ime_->shuangpinProfile()->validInput().contains(';'))) {
         s->pinyin.type(static_cast<uint32_t>(sym));
         event.filterAndAccept();
-        update(ic, true);
+        update(ic);
         return;
     }
     if (s->pinyin.empty()) {
@@ -576,11 +631,11 @@ void Engine::keyEvent(const InputMethodEntry &, KeyEvent &event) {
     if (sym == FcitxKey_space) {
         event.filterAndAccept();
         if (!choose(list && list->cursorIndex() >= 0 ? list->cursorIndex() : 0))
-            commit(ic, s->pinyin.selectedSentence() + s->pinyin.userInput().substr(s->pinyin.selectedLength()), false);
+            commit(ic, s->pinyin.selectedSentence() + s->pinyin.userInput().substr(s->pinyin.selectedLength()));
         return;
     }
     if (sym == FcitxKey_Return || sym == FcitxKey_KP_Enter) {
-        commit(ic, s->pinyin.selectedSentence() + s->pinyin.userInput().substr(s->pinyin.selectedLength()), false);
+        commit(ic, s->pinyin.selectedSentence() + s->pinyin.userInput().substr(s->pinyin.selectedLength()));
         event.filterAndAccept();
         return;
     }
@@ -588,6 +643,7 @@ void Engine::keyEvent(const InputMethodEntry &, KeyEvent &event) {
         s->invalidate();
         s->pinyin.clear();
         s->splitting = false;
+        s->firstEarlySelection = 0;
         render(ic);
         event.filterAndAccept();
         return;
@@ -623,7 +679,7 @@ void Engine::keyEvent(const InputMethodEntry &, KeyEvent &event) {
     else {
         // Commit the current default before passing punctuation to the app.
         if (!choose(list && list->cursorIndex() >= 0 ? list->cursorIndex() : 0))
-            commit(ic, s->pinyin.selectedSentence() + s->pinyin.userInput().substr(s->pinyin.selectedLength()), false);
+            commit(ic, s->pinyin.selectedSentence() + s->pinyin.userInput().substr(s->pinyin.selectedLength()));
         // A partial dictionary selection must not leak this key to the app.
         if (!s->pinyin.empty()) event.filterAndAccept();
         else if (punctuation(ic, normalized)) event.filterAndAccept();
@@ -631,7 +687,7 @@ void Engine::keyEvent(const InputMethodEntry &, KeyEvent &event) {
         return;
     }
     event.filterAndAccept();
-    update(ic, true);
+    update(ic);
 }
 bool Engine::punctuation(InputContext *ic, const Key &key) {
     if (sensitive(ic) || key.isKeyPad()) return false;
@@ -661,6 +717,7 @@ void Engine::reset(const InputMethodEntry &, InputContextEvent &event) {
     s->invalidate();
     s->pinyin.clear();
     s->splitting = false;
+    s->firstEarlySelection = 0;
     s->localHistory.clear();
     s->clearPendingHistory();
     render(ic);
@@ -675,7 +732,7 @@ void Engine::deactivate(const InputMethodEntry &entry, InputContextEvent &event)
         auto *s = state(ic);
         if (!s->pinyin.empty())
             commit(ic, s->pinyin.selectedSentence() +
-                s->pinyin.userInput().substr(s->pinyin.selectedLength()), false);
+                s->pinyin.userInput().substr(s->pinyin.selectedLength()));
     }
     reset(entry, event);
     state(event.inputContext())->localHistory.clear();
@@ -694,7 +751,7 @@ void Engine::activate(const InputMethodEntry &entry, InputContextEvent &event) {
     // Fallback history cannot track application edits while unfocused.
     state(event.inputContext())->localHistory.clear();
     state(event.inputContext())->clearPendingHistory();
-    update(event.inputContext(), true);
+    update(event.inputContext());
 }
 void Engine::invokeActionImpl(const InputMethodEntry &, InvokeActionEvent &event) {
     if (event.cursor() < 0 || event.action() != InvokeActionEvent::Action::LeftClick) return;
@@ -708,7 +765,7 @@ void Engine::invokeActionImpl(const InputMethodEntry &, InvokeActionEvent &event
         s->pinyin.setCursor(position);
     }
     event.filter();
-    update(event.inputContext(), true);
+    update(event.inputContext());
 }
 void Engine::setConfig(const RawConfig &raw) {
     const auto previousScheme = *config_.shuangpin;
@@ -735,7 +792,7 @@ void Engine::configChanged(bool shuangpinChanged) {
                 s->pinyin.setCursor(cursor);
             }
             const auto *entry = instance_->inputMethodEntry(ic);
-            if (phonoEntry(entry)) update(ic, true);
+            if (phonoEntry(entry)) update(ic);
         }
         return true;
     });
@@ -813,7 +870,7 @@ bool Engine::forget(InputContext *ic, uint64_t generation, size_t index) {
     s->pinyin.erase(begin, s->pinyin.size());
     s->pinyin.type(input);
     s->pinyin.setCursor(cursor);
-    update(ic, true);
+    update(ic);
     return true;
 }
 } // namespace phono_fcitx

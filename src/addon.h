@@ -38,6 +38,8 @@ struct State : fcitx::InputContextProperty {
         if (cancelled) cancelled->store(true);
         cancelled.reset();
         ++generation;
+        awaitingModel = false;
+        segments.clear();
         beams.clear();
         english.clear();
         unigramIndices.clear();
@@ -49,6 +51,10 @@ struct State : fcitx::InputContextProperty {
     const uint64_t id;
     uint64_t generation = 0;
     bool splitting = false;
+    // Freezing a candidate page preserves its eligibility for learning.
+    bool awaitingModel = false;
+    size_t firstEarlySelection = 0;
+    std::vector<std::string> segments;
     Cancellation cancelled;
     std::vector<std::string> beams;
     std::vector<std::string> english;
@@ -87,10 +93,10 @@ public:
     bool forget(fcitx::InputContext *, uint64_t generation, size_t index);
     State *state(fcitx::InputContext *ic);
 private:
-    void update(fcitx::InputContext *, bool infer);
+    void update(fcitx::InputContext *);
     void rankUnigram(State *);
     void render(fcitx::InputContext *);
-    void commit(fcitx::InputContext *, const std::string &, bool learn);
+    void commit(fcitx::InputContext *, const std::string &, const std::string &reading = {});
     bool punctuation(fcitx::InputContext *, const fcitx::Key &);
     std::string history(fcitx::InputContext *) const;
     void recordCommitHistory(fcitx::InputContext *, const std::string &prior, const std::string &text);

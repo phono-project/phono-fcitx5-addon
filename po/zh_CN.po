@@ -164,3 +164,9 @@ msgstr "英文最大编辑距离"
 #: src/addon.cpp
 msgid "Install the Chinese Addons plugin in Fcitx5 for macOS."
 msgstr "请在 macOS 的 Fcitx5 中安装中文插件。"
+
+msgid "Use the model during segmentation"
+msgstr "拆词时继续使用模型"
+
+msgid "Learn phrases completed during segmentation"
+msgstr "将拆词完成的整句加入用户词典"
