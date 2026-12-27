@@ -1,31 +1,39 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: Apache-2.0
-"""Fetch the fixed release-test model into this repository's own cache."""
+"""Fetch the pinned model and dictionary for release tests (Python 3.14+)."""
 import argparse
+import hashlib
 import json
 from pathlib import Path
+import tempfile
 import urllib.request
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-FILES = ["config.json", "bins/pre_model.pte", "bins/post_model.pte", "bins/pinyin_segment.pte",
-         "vocabs/chinese_vocab.txt", "vocabs/context_vocab.txt", "vocabs/pinyin_char_vocab.txt",
-         "vocabs/pinyin_vocab.txt", "ops_config/pinyin_segment_ops.yaml"]
+FILES = ["model/manifest.json", "model/bins/pre_model.pte", "model/bins/post_model.pte",
+         "model/bins/pinyin_segment.pte", "model/bins/term_encoder.pte", "base/manifest.json", "base/dictionary.sqlite3"]
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    lock = json.loads((ROOT / "ci/model.json").read_text())
-    parser.add_argument("--output", type=Path,
-                        default=ROOT / ".cache/models" / lock["revision"])
-    args = parser.parse_args()
-    for name in FILES:
-        target = args.output / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        if not target.is_file() or target.stat().st_size == 0:
-            urllib.request.urlretrieve(
-                f"https://huggingface.co/{lock['repository']}/resolve/{lock['revision']}/{name}", target)
-    print(args.output.resolve())
+def prepare(lock, target):
+    target.mkdir(parents=True, exist_ok=True)
+    for directory, package in lock["packages"].items():
+        url = f"https://huggingface.co/{lock['repository']}/resolve/{lock['revision']}/{package['path']}"
+        with tempfile.TemporaryFile(dir=target.parent) as archive:
+            with urllib.request.urlopen(url, timeout=120) as source:
+                while block := source.read(1 << 20):
+                    if archive.tell() + len(block) > package["size"]:
+                        raise ValueError("Oversized release fixture")
+                    archive.write(block)
+            archive.seek(0)
+            if hashlib.file_digest(archive, "sha256").hexdigest() != package["sha256"]:
+                raise ValueError("Release fixture checksum mismatch")
+            with zipfile.ZipFile(archive) as z:
+                z.extractall(target / directory)
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    lock = json.loads((ROOT / "ci/model.json").read_text(encoding="utf-8"))
+    parser.add_argument("--output", type=Path, default=ROOT / ".cache/models" / lock["revision"])
+    output = parser.parse_args().output.resolve()
+    prepare(lock, output)
+    print(output)

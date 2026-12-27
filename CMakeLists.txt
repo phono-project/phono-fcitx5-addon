@@ -26,7 +26,7 @@ if(PHONO_CORE_INCLUDE_DIR AND PHONO_CORE_LIBRARY)
     set_target_properties(phono::core PROPERTIES IMPORTED_LOCATION "${PHONO_CORE_LIBRARY}"
         INTERFACE_INCLUDE_DIRECTORIES "${PHONO_CORE_INCLUDE_DIR}")
 else()
-    find_package(phono-core CONFIG REQUIRED)
+    find_package(phono-core 0.2.0 CONFIG REQUIRED)
     get_target_property(PHONO_CORE_LIBRARY phono::core IMPORTED_LOCATION_RELEASE)
     if(NOT PHONO_CORE_LIBRARY)
         get_target_property(PHONO_CORE_LIBRARY phono::core IMPORTED_LOCATION_RELWITHDEBINFO)

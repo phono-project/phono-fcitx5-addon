@@ -201,7 +201,8 @@ def main():
         model = args.model_dir.resolve(strict=True)
         if not all((model / name).is_file() for name in FILES):
             raise ValueError('Release model is incomplete')
-        os.environ['PHONO_TEST_MODEL_DIR'] = str(model)
+        os.environ['PHONO_TEST_MODEL_DIR'] = str(model / 'model')
+        os.environ['PHONO_TEST_DICTIONARY_DIR'] = str(model / 'base')
     installed_loader(build / 'addon', relocated, chinese)
     print(f'Experimental macOS ARM64 plugin: {archive}')
 

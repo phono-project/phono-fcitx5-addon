@@ -400,6 +400,10 @@ int main() {
         CHECK(*native.preferUnigram);
         RawConfig invalid; invalid.setValueByPath("TrialRatio", "nan"); native.load(invalid, true);
         CHECK(*native.trialRatio == "0.25");
-        CHECK(!nlohmann::json::parse(settingsFor(native).contextJson).contains("beam_size"));
+        CHECK(nlohmann::json::parse(settingsFor(native).contextJson).at("beam_size") == 3);
+        native.beamSize.setValue(5);
+        native.dictionaries.setValue(std::vector<std::string>{"base", "extra"});
+        CHECK(nlohmann::json::parse(settingsFor(native).contextJson).at("beam_size") == 5);
+        CHECK(nlohmann::json::parse(settingsFor(native).engineJson).at("dictionaries").size() == 2);
     } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
 }

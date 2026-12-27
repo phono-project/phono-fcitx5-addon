@@ -55,7 +55,12 @@ int main() {
         const auto *model = std::getenv("PHONO_TEST_MODEL_DIR");
         const bool real = model && *model;
         config.setValueByPath("Enabled", real ? "True" : "False");
-        if (real) config.setValueByPath("ModelDirectory", model);
+        if (real) {
+            config.setValueByPath("ModelDirectory", model);
+            config.setValueByPath("BeamSize", "4");
+            if (const auto *base = std::getenv("PHONO_TEST_DICTIONARY_DIR"))
+                config.setValueByPath("DictionaryDirectories/0", base);
+        }
         engine->setConfig(config);
         ic.surroundingText().setText("今天", 2, 2);
         ic.updateSurroundingText();
@@ -85,7 +90,7 @@ int main() {
         checkUnchangedSurrounding();
         std::string failure;
         int phase = 0;
-        const auto deadline = now(CLOCK_MONOTONIC) + 10000000;
+        const auto deadline = now(CLOCK_MONOTONIC) + 20000000;
         auto timer = instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC, now(CLOCK_MONOTONIC), 0,
             [&](EventSourceTime *timer, uint64_t) {
                 try {
@@ -98,6 +103,7 @@ int main() {
                     for (int i = 0; i < list->size(); ++i) CHECK(candidateCommentEmpty(list->candidate(i)));
                     CHECK(ic.preeditUpdates == typedPreeditUpdates);
                     if (!phase && real) {
+                        CHECK(state->beams.size() == 4);
                         CHECK(list->toPageable()->hasNext());
                         list->toPageable()->next();
                         list->toCursorMovable()->nextCandidate();

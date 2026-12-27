@@ -106,7 +106,11 @@ int main() {
         config.setValueByPath("Enabled", real ? "True" : "False");
         config.setValueByPath("ShuangpinScheme", "Natural Code");
         config.setValueByPath("InvalidInput", "Pass through");
-        if (real) config.setValueByPath("ModelDirectory", model);
+        if (real) {
+            config.setValueByPath("ModelDirectory", model);
+            if (const auto *base = std::getenv("PHONO_TEST_DICTIONARY_DIR"))
+                config.setValueByPath("DictionaryDirectories/0", base);
+        }
         engine->setConfig(config);
         std::deque<std::function<bool()>> steps;
         steps.push_back([&] {

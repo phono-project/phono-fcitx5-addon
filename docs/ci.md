@@ -30,17 +30,17 @@ Addon GLIBCXX / CXXABI limits come from the target container’s native C++ runt
 
 ## 依赖与模型 / Dependencies and models
 
-`ci/core-sdk.json` 固定 core 版本与 SDK 资产。目前依赖 core v0.1.3 的 x86_64 / ARM64 SDK。`tools/fetch_core_sdk.py` 将下载缓存保存在 `.sdk/downloads`，安装到 `.sdk/phono-core`，并检查归档 SHA-256、SDK 版本、构建提交、库摘要及目标架构。首次使用前，固定版本的 core Release 必须已发布对应 SDK。
+`ci/core-sdk.json` 固定 core 版本与 SDK 资产。目前依赖 core v0.2.0 的 x86_64 / ARM64 SDK。`tools/fetch_core_sdk.py` 将下载缓存保存在 `.sdk/downloads`，安装到 `.sdk/phono-core`，并检查归档 SHA-256、SDK 版本、构建提交、库摘要及目标架构。首次使用前，固定版本的 core Release 必须已发布对应 SDK。
 
-`ci/core-sdk.json` pins the core version and SDK asset. The current dependency is core v0.1.3, with separate x86_64 / ARM64 SDKs. `tools/fetch_core_sdk.py` caches downloads in `.sdk/downloads`, installs to `.sdk/phono-core`, and checks the archive SHA-256, installed version, source commit, library digest, and architecture. The pinned core Release must publish that SDK before first use.
+`ci/core-sdk.json` pins the core version and SDK asset. The current dependency is core v0.2.0, with separate x86_64 / ARM64 SDKs. `tools/fetch_core_sdk.py` caches downloads in `.sdk/downloads`, installs to `.sdk/phono-core`, and checks the archive SHA-256, installed version, source commit, library digest, and architecture. The pinned core Release must publish that SDK before first use.
 
 SDK 提供 `include/phono-core/phono_api.h`、`lib/libphono_core.so`、`lib/cmake/phono-core` 和 `share/licenses/phono-core`，CMake 目标为 `phono::core`。普通提交更新 `ci/core-sdk.json` 后运行前端验证；core 发布不会自动触发 addon 发布。
 
 The SDK provides `include/phono-core/phono_api.h`, `lib/libphono_core.so`, `lib/cmake/phono-core`, and `share/licenses/phono-core`, with the CMake target `phono::core`. Update `ci/core-sdk.json` in a normal commit and validate the frontend. Core releases do not automatically publish the addon.
 
-Release 推理使用 `ci/model.json` 固定的 W8A8 模型修订，通过 `tools/fetch_model.py` 下载到本仓库 `.cache/models/release`，再以 `--model-dir` 传入打包脚本。用户可自行下载 README 中的 W4A8 或 W8A8 完整模型包；模型不放入安装包。
+发行测试通过 Python 3.14 解压 ZIP/Zstandard。模型和基础词典均由 `ci/model.json` 固定修订和 SHA-256，分别放在测试目录下的 `model/` 和 `base/`，不打入发行包。
 
-Release inference uses the W8A8 model revision pinned in `ci/model.json`. `tools/fetch_model.py` downloads it to this repository’s `.cache/models/release`, then passes it to the packaging script through `--model-dir`. Users may download either complete W4A8 or W8A8 package linked in the README. Models are separate from installation packages.
+Release tests use Python 3.14 for ZIP/Zstandard. The model and base dictionary are pinned by revision and SHA-256 in `ci/model.json`, extracted to separate `model/` and `base/` directories under the fixture root, and excluded from packages.
 
 ## 发布与下载 / Publishing and downloading
 
@@ -83,7 +83,7 @@ docker run --rm --platform linux/amd64 -v "$PWD:/workspace" -w /workspace ubuntu
 For real-model validation, download the pinned model first and add `--require-model --model-dir /workspace/.cache/models/release` to the same packaging command. A missing or incomplete model directory fails immediately.
 
 ```sh
-python3 tools/fetch_model.py --output .cache/models/release
+python3.14 tools/fetch_model.py --output .cache/models/release
 ```
 
 产物位于 `dist/ubuntu2404-x86_64/`。其他目标的镜像及参数见工作流 matrix。手动全量检查可在 Actions 勾选 `full_matrix`，或使用 GitHub CLI：

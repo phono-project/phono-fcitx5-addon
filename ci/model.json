@@ -1,4 +1,16 @@
 {
-  "repository": "afirelily/phonop2c_v2_2_base_w8a8_model",
-  "revision": "cf11a953a62fbba10f0eb585bc65802e01b70f7d"
+  "repository": "afirelily/Phono-P2C",
+  "revision": "eb4e0a4a37c0b4a73b51e321c851ced7d48d9fe2",
+  "packages": {
+    "model": {
+      "path": "models/phono-model-beta01-rvq96-3.zip",
+      "sha256": "112f638ff12c67ba345247c7762ac53ea2551c7a5a2f0f4694c4a39a0328baa6",
+      "size": 44366384
+    },
+    "base": {
+      "path": "dictionaries/phono-dict-base-v3-3.zip",
+      "sha256": "ef53798f967547077800a264273731b6406bfb632f3514f7a96b40831291638d",
+      "size": 144688223
+    }
+  }
 }

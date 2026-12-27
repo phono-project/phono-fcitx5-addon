@@ -153,8 +153,9 @@ def main() -> None:
     test_env.pop("PHONO_TEST_MODEL_DIR", None)
     run(["ctest", "--test-dir", build, "--output-on-failure"], env=test_env)
     if args.model_dir is not None:
-        test_env["PHONO_TEST_MODEL_DIR"] = str(args.model_dir)
-        run(["ctest", "--test-dir", build, "--output-on-failure", "-R", "^load_tests$"], env=test_env)
+        test_env["PHONO_TEST_MODEL_DIR"] = str(args.model_dir / "model")
+        test_env["PHONO_TEST_DICTIONARY_DIR"] = str(args.model_dir / "base")
+        run(["ctest", "--test-dir", build, "--output-on-failure", "-R", "^(load|memory|lexicon_storage)_tests$"], env=test_env)
     environment = os.environ.copy()
     environment["DESTDIR"] = str(package_root)
     run(["cmake", "--install", build], env=environment)
@@ -241,7 +242,8 @@ def main() -> None:
     installed_env["FCITX_ADDON_DIRS"] = f"/{addon_dir.relative_to(package_root)}"
     run([build / "load_tests"], env=installed_env)
     if args.model_dir is not None:
-        installed_env["PHONO_TEST_MODEL_DIR"] = str(args.model_dir)
+        installed_env["PHONO_TEST_MODEL_DIR"] = str(args.model_dir / "model")
+        installed_env["PHONO_TEST_DICTIONARY_DIR"] = str(args.model_dir / "base")
         run([build / "load_tests"], env=installed_env)
     print(f"Downloadable binary packages: {output}")
 

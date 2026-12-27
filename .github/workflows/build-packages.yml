@@ -58,6 +58,10 @@ jobs:
           ref: ${{ github.event.release.tag_name || github.ref }}
       - name: Download the fixed core Release SDK
         run: python3 tools/fetch_core_sdk.py --prefix "$GITHUB_WORKSPACE/.sdk/phono-core" --platform "${{ matrix.sdk }}"
+      - uses: actions/setup-python@v6
+        if: (github.event_name == 'release' || inputs.full_matrix) && matrix.target == 'ubuntu2404'
+        with:
+          python-version: '3.14'
       - name: Fetch the fixed release inference model
         if: (github.event_name == 'release' || inputs.full_matrix) && matrix.target == 'ubuntu2404'
         run: python3 tools/fetch_model.py --output "$GITHUB_WORKSPACE/.cache/models/release"
@@ -114,9 +118,13 @@ jobs:
         run: brew install extra-cmake-modules
       - name: Download the fixed macOS core SDK
         run: pixi run --locked python tools/fetch_core_sdk.py --platform macos-arm64
+      - uses: actions/setup-python@v6
+        if: github.event_name == 'release' || inputs.full_matrix
+        with:
+          python-version: '3.14'
       - name: Fetch the fixed release inference model
         if: github.event_name == 'release' || inputs.full_matrix
-        run: pixi run --locked python tools/fetch_model.py --output .cache/models/release
+        run: python3 tools/fetch_model.py --output .cache/models/release
       - name: Build and test the experimental macOS plugin
         env:
           REQUIRE_MODEL: ${{ github.event_name == 'release' || inputs.full_matrix }}

@@ -58,6 +58,8 @@ FCITX_CONFIGURATION(
     fcitx::Option<bool> showPreedit{this, "ShowPreedit", _("Show preedit"), false};
     fcitx::Option<bool> preferUnigram{this, "PreferUnigramSingleSyllable", _("Use unigram probabilities for a single syllable without context"), true};
     fcitx::Option<std::string> model{this, "ModelDirectory", _("Model package directory"), ""};
+    fcitx::Option<std::vector<std::string>> dictionaries{this, "DictionaryDirectories", _("Dictionary package directories"), {}};
+    fcitx::Option<int, fcitx::IntConstrain> beamSize{this, "BeamSize", _("Model beam size"), 3, {1, 256}};
     fcitx::Option<int, fcitx::IntConstrain> pageSize{this, "PageSize", _("Candidates per page"), 7, {3, 10}};
     fcitx::Option<int, fcitx::IntConstrain> contextSlots{this, "ContextSlots", _("Context cache slots"), 4, {1, 32}};
     fcitx::Option<bool> surrounding{this, "UseSurroundingText", _("Use surrounding text from applications"), true};
@@ -95,13 +97,14 @@ inline Settings settingsFor(const Config &config, bool shuangpin = false) {
     if (*config.maxHistory) context["max_history_length"] = *config.maxHistory;
     if (*config.maxPinyin) context["max_pinyin_length"] = *config.maxPinyin;
     if (*config.slack >= 0) context["slack_interval"] = *config.slack;
-    // beam_size is a model batch dimension, not an independent runtime knob.
+    context["beam_size"] = *config.beamSize;
     json engine = {{"schema_version", "1.0"}, {"tokenizer", {
         {"normalization", {{"lowercase_ascii", *config.lowercase},
                            {"normalize_v_to_u", *config.normalizeV},
                            {"separators", *config.separators}}},
         {"segment_mode", "safe"}, {"use_segmenter", !shuangpin},
         {"repair", false}, {"max_pinyin_chars", *config.maxChars}}}};
+    engine["dictionaries"] = *config.dictionaries;
     return {*config.model, engine.dump(), context.dump(), *config.contextSlots};
 }
 } // namespace phono_fcitx
