@@ -1,5 +1,6 @@
 #pragma once
 #include "config.h"
+#include "lexicon.h"
 #include "english.h"
 #include <fcitx/inputmethodengine.h>
 #include <fcitx/inputcontextproperty.h>
@@ -30,11 +31,17 @@ struct SurroundingSnapshot {
     bool valid = false;
     bool operator==(const SurroundingSnapshot &) const = default;
 };
+// Fcitx may retain a candidate list after a redraw or context teardown.
+struct CandidatePage {
+    fcitx::InputContext *context;
+};
 struct State : fcitx::InputContextProperty {
     State(libime::PinyinIME *ime, uint64_t id) : pinyin(ime), id(id) {}
     ~State() override { if (cancelled) cancelled->store(true); }
     void clearPendingHistory() { pendingHistory.reset(); pendingSurrounding.reset(); pendingAcknowledged.reset(); pendingPrefixes.clear(); }
+    std::shared_ptr<CandidatePage> page;
     void invalidate() {
+        page.reset();
         if (cancelled) cancelled->store(true);
         cancelled.reset();
         ++generation;
@@ -84,13 +91,14 @@ public:
     void deactivate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &) override;
     void activate(const fcitx::InputMethodEntry &, fcitx::InputContextEvent &) override;
     void invokeActionImpl(const fcitx::InputMethodEntry &, fcitx::InvokeActionEvent &) override;
-    const fcitx::Configuration *getConfig() const override { return &config_; }
+    const fcitx::Configuration *getConfig() const override;
     void setConfig(const fcitx::RawConfig &) override;
     void reloadConfig() override;
     void save() override;
     void select(fcitx::InputContext *, uint64_t generation, bool model, size_t index);
     void selectEnglish(fcitx::InputContext *, uint64_t generation, size_t index);
-    bool forget(fcitx::InputContext *, uint64_t generation, size_t index);
+    void selectLiteral(fcitx::InputContext *, uint64_t generation, const std::string &key);
+    bool forget(fcitx::InputContext *, uint64_t generation, std::string key);
     State *state(fcitx::InputContext *ic);
 private:
     void update(fcitx::InputContext *);
@@ -103,15 +111,23 @@ private:
     bool sensitive(fcitx::InputContext *) const;
     void configChanged(bool shuangpinChanged);
     void loadLearning();
-    void saveLearning();
-    uint32_t frequency(const std::string &pinyin, const std::string &text) const;
-    std::map<std::string, uint32_t> learned_;
+    void indexWord(const std::string &key);
+    void changeWord(const std::string &key, int64_t count);
+    void displayWord(const std::string &key, int64_t count);
+    void refreshContexts(fcitx::InputContext *origin, bool configChange);
+    struct PendingWord { int64_t confirmed; size_t outstanding; };
+    std::map<std::string, PendingWord> pendingWords_;
+    bool writeFailed_ = false;
+    Frequencies learned_;
+    std::map<std::string, std::vector<std::string>> literals_;
+    Lexicon lexicon_;
+    std::string configuredModel_;
     fcitx::Instance *instance_;
     Config config_;
     EnglishDictionary english_;
     uint64_t nextContext_ = 0;
     std::unique_ptr<libime::PinyinIME> ime_;
-    Core core_;
+    Core core_{&lexicon_};
     fcitx::EventDispatcher dispatcher_;
     Worker worker_;
     fcitx::FactoryFor<State> factory_;

@@ -58,22 +58,25 @@ void checkRange(const InvalidInput &value, size_t begin, size_t end,
 
 int main() {
     try {
-        // All four insertion combinations retain source registration order.
-        for (bool userFirst : {false, true}) for (bool englishFirst : {false, true}) {
-            CandidateGroups<std::string> groups;
-            groups.append(userFirst, {"user"});
-            groups.append(englishFirst, {"english"});
-            groups.model = {"model1", "model2", "model3"};
-            std::vector<std::string> actual = groups.before;
-            actual.insert(actual.end(), groups.model.begin(), groups.model.end());
-            actual.insert(actual.end(), groups.after.begin(), groups.after.end());
-            std::vector<std::string> expected;
-            if (userFirst) expected.push_back("user");
-            if (englishFirst) expected.push_back("english");
-            expected.insert(expected.end(), {"model1", "model2", "model3"});
-            if (!userFirst) expected.push_back("user");
-            if (!englishFirst) expected.push_back("english");
-            CHECK(actual == expected);
+        auto ranked = rankCandidates({
+            {"user", 40, {{"云", 3, {Source::Native, 12, "yun\t云"}}, {"你好", 5, {Source::Native, 8, "ni'hao\t你好"}}}},
+            {"model", 100, {{"您好", 5, {Source::Model, 0}}, {"你好", 5, {Source::Model, 1}}}},
+            {"native", 0, {{"你好", 3, {Source::Native, 7}}, {"你好", 5, {Source::Native, 8}}}}
+        });
+        CHECK(ranked.size() == 4);
+        CHECK(ranked[0].source == Source::Model && ranked[0].index == 1 && ranked[0].userKey == "ni'hao\t你好");
+        CHECK(ranked[1].source == Source::Model && ranked[1].index == 0);
+        CHECK(ranked[2].index == 12 && ranked[3].index == 7);
+        // The same text/effect can have two readings, but only one user bonus.
+        for (int nativeWeight : {0, 1}) {
+            auto overlap = rankCandidates({
+                {"user", 60, {{"行", 4, {Source::Native, 3, "xing\t行"}}}},
+                {"model", 100, {{"星", 4, {Source::Model, 0}}}},
+                {"prefix", 55, {{"行", 4, {Source::Native, 4, "hang\t行"}}}},
+                {"native", nativeWeight, {{"行", 4, {Source::Native, 3}}}}
+            });
+            CHECK(overlap.size() == 2 && overlap[0].source == Source::Model);
+            CHECK(overlap[1].userKey == "xing\t行" && overlap[1].index == 3);
         }
         EnglishDictionary english;
         std::istringstream words("hello 35\nworld 35\nhi 35\n");

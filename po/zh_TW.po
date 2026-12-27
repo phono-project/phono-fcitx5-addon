@@ -27,12 +27,6 @@ msgstr "無上下文單字使用一元詞機率"
 msgid "Prioritize user words only for exact matches"
 msgstr "僅精確匹配時優先使用者詞彙"
 
-msgid "Enable user words"
-msgstr "啟用使用者詞彙"
-
-msgid "Show user words before model results"
-msgstr "使用者詞彙排在模型結果之前"
-
 msgid "Model package directory"
 msgstr "模型套件目錄"
 
@@ -149,9 +143,6 @@ msgstr "啟用英文詞彙"
 msgid "Minimum English word length"
 msgstr "英文輸入與候選詞最小長度"
 
-msgid "Show English words before model results"
-msgstr "英文詞彙放在模型結果前"
-
 msgid "English dictionary"
 msgstr "英文詞典"
 
@@ -170,3 +161,54 @@ msgstr "拆詞時繼續使用模型"
 
 msgid "Learn phrases completed during segmentation"
 msgstr "將拆詞完成的整句加入使用者詞典"
+
+msgid "Dictionary package directories"
+msgstr "詞典包目錄清單"
+
+msgid "Model beam size"
+msgstr "模型候選數"
+
+msgid "Disabled"
+msgstr "關閉"
+
+msgid "Model only"
+msgstr "僅模型"
+
+msgid "Rules only"
+msgstr "僅規則"
+
+msgid "Hybrid"
+msgstr "混合"
+
+msgid "User word recall"
+msgstr "使用者詞彙召回"
+
+msgid "Pause user word encoding"
+msgstr "暫停使用者詞彙編碼"
+
+msgid "Model weight"
+msgstr "模型權重"
+
+msgid "User word weight"
+msgstr "使用者詞彙權重"
+
+msgid "English weight"
+msgstr "英文權重"
+
+msgid "Traditional dictionary weight"
+msgstr "傳統詞典權重"
+
+msgid "Encoding user words"
+msgstr "正在編碼使用者詞彙"
+
+msgid "User word encoding failed"
+msgstr "使用者詞彙編碼失敗"
+
+msgid "Unsupported"
+msgstr "無法編碼"
+
+msgid "User lexicon unavailable"
+msgstr "使用者詞庫無法使用"
+
+msgid "User word changes could not be saved"
+msgstr "使用者詞彙變更儲存失敗"

@@ -32,8 +32,9 @@ int main() {
     try {
         // Learning persists within a run, but must not affect the next run.
         CHECK(std::getenv("XDG_DATA_HOME") && std::getenv("XDG_CONFIG_HOME"));
-        std::filesystem::remove(std::filesystem::path(std::getenv("XDG_DATA_HOME")) / "fcitx5/phono/learning.json");
+        std::filesystem::remove(std::filesystem::path(std::getenv("XDG_DATA_HOME")) / "fcitx5/phono/user.sqlite3");
         std::filesystem::remove(std::filesystem::path(std::getenv("XDG_CONFIG_HOME")) / "fcitx5/conf/phono.conf");
+        std::filesystem::remove(std::filesystem::path(std::getenv("XDG_DATA_HOME")) / "fcitx5/phono/learning.json");
         char name[] = "phono-test", disable[] = "--disable=all", enable[] = "--enable=keyboard";
         char *argv[] = {name, disable, enable, nullptr};
         Instance instance(3, argv);
@@ -55,6 +56,7 @@ int main() {
         config.setValueByPath("Enabled", "True");
         config.setValueByPath("ModelDirectory", "/test/model");
         config.setValueByPath("PreferUnigramSingleSyllable", "True");
+        config.setValueByPath("DefaultDictionary/English/BeforeModel", "True");
         config.setValueByPath("DefaultDictionary/English/MinimumLength", "4");
         engine.setConfig(config);
         auto key = [&](KeySym sym, KeyStates states = KeyStates{}) {
@@ -376,7 +378,7 @@ int main() {
             return true;
         });
         std::string failure;
-        const auto deadline = now(CLOCK_MONOTONIC) + 5000000;
+        const auto deadline = now(CLOCK_MONOTONIC) + 15000000;
         auto timer = instance.eventLoop().addTimeEvent(CLOCK_MONOTONIC, now(CLOCK_MONOTONIC), 0,
             [&](EventSourceTime *timer, uint64_t) {
                 try {

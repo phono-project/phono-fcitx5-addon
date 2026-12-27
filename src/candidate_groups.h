@@ -1,14 +1,25 @@
 #pragma once
+#include <cstdint>
+#include <string>
 #include <vector>
 
 namespace phono_fcitx {
-// Sources register in policy order. Appending to either side is stable and
-// relative to the complete model group, never to a beam-size-dependent index.
-template <typename T> struct CandidateGroups {
-    std::vector<T> before, model, after;
-    void append(bool first, const std::vector<T> &items) {
-        auto &destination = first ? before : after;
-        destination.insert(destination.end(), items.begin(), items.end());
-    }
+enum class Source { Model, Native, English, Literal };
+struct Action {
+    Source source;
+    size_t index;
+    std::string userKey{};
 };
+struct Hit {
+    std::string text;
+    size_t consumed;
+    Action action;
+};
+struct SourceHits {
+    std::string id;
+    int weight;
+    std::vector<Hit> hits{};
+};
+// Source order is the tie breaker. Selection and deletion are independent.
+std::vector<Action> rankCandidates(const std::vector<SourceHits> &sources);
 } // namespace phono_fcitx

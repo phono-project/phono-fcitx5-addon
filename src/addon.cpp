@@ -33,7 +33,7 @@
 #include <fstream>
 #include <iomanip>
 #include <sstream>
-#include <unordered_set>
+#include <filesystem>
 
 namespace phono_fcitx {
 using namespace fcitx;
@@ -46,35 +46,39 @@ auto openUserData(const std::string &name) {
     return StandardPath::global().openUser(StandardPath::Type::PkgData, name, O_RDONLY);
 #endif
 }
-template<typename Callback> bool saveUserData(const std::string &name, Callback &&callback) {
+std::filesystem::path userDatabase() {
 #if __has_include(<fcitx-utils/standardpaths.h>)
-    return StandardPaths::global().safeSave(StandardPathsType::PkgData, name, std::forward<Callback>(callback));
+    auto dir = StandardPaths::global().userDirectory(StandardPathsType::PkgData);
 #else
-    return StandardPath::global().safeSave(StandardPath::Type::PkgData, name, std::forward<Callback>(callback));
+    std::filesystem::path dir = StandardPath::global().userDirectory(StandardPath::Type::PkgData);
 #endif
+    if (dir.empty()) throw std::runtime_error("No user data directory");
+    return dir / "phono/user.sqlite3";
 }
 class Word : public CandidateWord {
 public:
-    Word(Engine *engine, uint64_t generation, bool model, size_t index, Text text)
-        : CandidateWord(std::move(text)), engine_(engine), generation_(generation),
-          model_(model), index_(index) {}
-    void select(InputContext *ic) const override { engine_->select(ic, generation_, model_, index_); }
-    bool forget(InputContext *ic) const { return !model_ && engine_->forget(ic, generation_, index_); }
+    Word(Engine *engine, const State &state, Action action, Text text)
+        : CandidateWord(std::move(text)), engine_(engine), page_(state.page), generation_(state.generation), action_(std::move(action)) {}
+    void select(InputContext *ic) const override {
+        if (!current(ic)) return;
+        if (action_.source == Source::English) engine_->selectEnglish(ic, generation_, action_.index);
+        else if (action_.source == Source::Literal) engine_->selectLiteral(ic, generation_, action_.userKey);
+        else engine_->select(ic, generation_, action_.source == Source::Model, action_.index);
+    }
+    bool forget(InputContext *ic) const {
+        if (action_.userKey.empty()) return false;
+        if (current(ic)) engine_->forget(ic, generation_, action_.userKey);
+        return true; // A stale or failed forget must never edit the raw input.
+    }
 private:
+    bool current(InputContext *ic) const {
+        auto page = page_.lock();
+        return page && page->context == ic;
+    }
     Engine *engine_;
+    std::weak_ptr<CandidatePage> page_;
     uint64_t generation_;
-    bool model_;
-    size_t index_;
-};
-class EnglishWord : public CandidateWord {
-public:
-    EnglishWord(Engine *engine, uint64_t generation, size_t index, Text text)
-        : CandidateWord(std::move(text)), engine_(engine), generation_(generation), index_(index) {}
-    void select(InputContext *ic) const override { engine_->selectEnglish(ic, generation_, index_); }
-private:
-    Engine *engine_;
-    uint64_t generation_;
-    size_t index_;
+    Action action_;
 };
 std::string tail(const std::string &text, size_t limit) {
     const auto length = utf8::lengthValidated(text);
@@ -222,6 +226,7 @@ Engine::Engine(Instance *instance, Worker::Inference inference)
 Engine::~Engine() {
     alive_->store(false);
     watchers_.clear();
+    lexicon_.invalidateModel();
     worker_.stop();
     // Property destruction precedes PinyinIME destruction.
     factory_.unregister();
@@ -312,8 +317,10 @@ void Engine::render(InputContext *ic) {
     }
     const bool clientPreedit = ic->capabilityFlags().test(CapabilityFlag::Preedit);
     const bool showClientPreedit = clientPreedit && *config_.showPreedit;
+    s->page.reset();
     panel.reset();
     if (!s->pinyin.empty()) {
+        s->page = std::make_shared<CandidatePage>(ic);
         // Draw the same preedit in exactly one place: the client field when
         // inline preedit is enabled and supported, otherwise the input window.
         if (showClientPreedit) panel.setClientPreedit(preedit);
@@ -321,7 +328,6 @@ void Engine::render(InputContext *ic) {
         auto list = std::make_unique<CommonCandidateList>();
         list->setPageSize(*config_.pageSize);
         list->setSelectionKey(selectionKeys());
-        std::unordered_set<std::string> seen;
         const auto &classic = s->pinyin.candidatesToCursor();
         const auto remaining = s->pinyin.userInput().substr(s->pinyin.selectedLength());
         const auto converted = s->pinyin.useShuangpin()
@@ -346,61 +352,84 @@ void Engine::render(InputContext *ic) {
             }
             return token == converted.tokens.size();
         };
-        std::vector<std::pair<uint32_t, size_t>> personal;
-        for (size_t i = 0; i < classic.size(); ++i) {
-            const auto count = frequency(s->pinyin.candidateFullPinyin(classic[i]), classic[i].toString());
-            const bool complete = !classic[i].sentence().empty() &&
-                classic[i].sentence().back()->to()->index() == s->pinyin.size();
-            if (*config_.userWordsEnabled && count && (complete || utf8::length(classic[i].toString()) != 1)) personal.emplace_back(count, i);
-        }
-        std::stable_sort(personal.begin(), personal.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
-        enum class Source { Native, Model, English };
-        struct Choice { Source source; size_t index; };
-        CandidateGroups<Choice> groups;
-        std::vector<Choice> userBefore, userAfter, english;
-        for (const auto &[count, index] : personal) {
-            auto &side = *config_.userWordsFirst && (!*config_.userWordsExactOnly || exact(index))
-                ? userBefore : userAfter;
-            side.push_back({Source::Native, index});
-        }
+        const bool rules = usesRules(*config_.userMode);
         const auto &englishConfig = *config_.dictionary->english;
         s->english = *englishConfig.enabled && !s->splitting && !s->pinyin.selectedLength() &&
             s->pinyin.cursor() == s->pinyin.size()
             ? english_.match(s->pinyin.userInput(), *englishConfig.minLength, *englishConfig.maxDistance) : std::vector<std::string>{};
-        for (size_t i = 0; i < s->english.size(); ++i) english.push_back({Source::English, i});
-        // Unknown names are ignored; omitted sources retain their defaults.
-        auto order = *config_.dictionary->sourceOrder;
-        order.insert(order.end(), {"user", "english"});
-        std::unordered_set<std::string> registered;
-        for (const auto &source : order) {
-            if (!registered.insert(source).second) continue;
-            if (source == "user") { groups.append(true, userBefore); groups.append(false, userAfter); }
-            else if (source == "english") groups.append(*englishConfig.first, english);
+        std::vector<SourceHits> sources{
+            {"user", *config_.userWeight}, {"model", *config_.modelWeight},
+            {"english", *config_.englishWeight},
+            {"prefix", std::min(*config_.userWeight, std::max(0, *config_.modelWeight - *config_.nativeWeight - 1))},
+            {"native", *config_.nativeWeight}};
+        auto &user = sources[0].hits;
+        auto &native = sources.back().hits;
+        auto &prefix = sources[3].hits;
+        for (size_t i = 0; i < s->beams.size(); ++i) {
+            auto candidate = presentCandidate(s->beams[i], s->invalid, *config_.invalidInput);
+            sources[1].hits.push_back({candidate.committed, remaining.size(), {Source::Model, i}});
         }
-        for (size_t i = 0; i < s->beams.size(); ++i) groups.model.push_back({Source::Model, i});
-        for (const auto *side : {&groups.before, &groups.model, &groups.after})
-            for (const auto &choice : *side) {
-                const auto i = choice.index;
-                if (choice.source == Source::Model) {
-                    const auto presentation = presentCandidate(s->beams[i], s->invalid, *config_.invalidInput);
-                    if (seen.insert(presentation.committed).second)
-                        list->append<Word>(this, s->generation, true, i, candidateText(presentation));
-                } else if (choice.source == Source::English) {
-                    if (seen.insert(s->english[i]).second)
-                        list->append<EnglishWord>(this, s->generation, i, Text(s->english[i]));
-                } else if (seen.insert(classic[i].toString()).second)
-                    list->append<Word>(this, s->generation, false, i, Text(classic[i].toString()));
+        for (size_t i = 0; i < s->english.size(); ++i)
+            sources[2].hits.push_back({s->english[i], remaining.size(), {Source::English, i}});
+        auto addNative = [&](size_t i) {
+            const auto &sentence = classic[i].sentence();
+            if (sentence.empty()) return;
+            const auto consumed = sentence.back()->to()->index() - s->pinyin.selectedLength();
+            const auto text = classic[i].toString();
+            native.push_back({text, consumed, {Source::Native, i}});
+            if (!rules || learned_.empty()) return;
+            auto key = s->pinyin.candidateFullPinyin(classic[i]) + "\t" + text;
+            if (!learned_.contains(key)) return;
+            if (consumed != remaining.size() && utf8::length(text) == 1) {
+                native.back().action.userKey = std::move(key);
+                return; // Removable, without a user ranking bonus.
             }
-        for (const auto i : s->unigramIndices)
-            if (seen.insert(classic[i].toString()).second)
-                list->append<Word>(this, s->generation, false, i, Text(classic[i].toString()));
-        // Remaining native dictionary candidates follow model and user words.
+            auto &hits = *config_.userWordsExactOnly && !exact(i) ? prefix : user;
+            hits.push_back({text, consumed, {Source::Native, i, std::move(key)}});
+        };
+        std::vector<bool> added(classic.size());
+        for (auto i : s->unigramIndices) {
+            if (i >= classic.size()) continue;
+            addNative(i);
+            added[i] = true;
+        }
         for (size_t i = 0; i < classic.size(); ++i)
-            if (seen.insert(classic[i].toString()).second)
-                list->append<Word>(this, s->generation, false, i, Text(classic[i].toString()));
+            if (!added[i]) addNative(i);
+        if (rules && !s->pinyin.useShuangpin() && s->pinyin.cursor() == s->pinyin.size()) {
+            auto flat = remaining;
+            std::erase(flat, '\'');
+            if (auto it = literals_.find(flat); it != literals_.end())
+                for (const auto &key : it->second) {
+                    const auto split = key.find('\t');
+                    if (remaining.find('\'') != remaining.npos && remaining != key.substr(0, split)) continue;
+                    user.push_back({key.substr(split + 1), remaining.size(), {Source::Literal, 0, key}});
+                }
+        }
+        for (auto *hits : {&user, &prefix})
+            std::stable_sort(hits->begin(), hits->end(), [&](const Hit &a, const Hit &b) {
+                return learned_.at(a.action.userKey) > learned_.at(b.action.userKey);
+            });
+        for (const auto &action : rankCandidates(sources)) {
+            const auto i = action.index;
+            Text text;
+            switch (action.source) {
+            case Source::Model: text = candidateText(presentCandidate(s->beams[i], s->invalid, *config_.invalidInput)); break;
+            case Source::Native: text = Text(classic[i].toString()); break;
+            case Source::English: text = Text(s->english[i]); break;
+            case Source::Literal: text = Text(action.userKey.substr(action.userKey.find('\t') + 1)); break;
+            }
+            list->append<Word>(this, *s, action, std::move(text));
+        }
         if (!list->empty()) list->setGlobalCursorIndex(0);
         panel.setCandidateList(std::move(list));
         if (!s->error.empty()) panel.setAuxDown(Text(s->error));
+        else if (writeFailed_) panel.setAuxDown(Text(_("User word changes could not be saved")));
+        else if (!lexicon_.available() && *config_.userMode != UserMode::Disabled)
+            panel.setAuxDown(Text(_("User lexicon unavailable")));
+        else if (lexicon_.failed() && usesModel(*config_.userMode)) panel.setAuxDown(Text(_("User word encoding failed")));
+        else if (auto progress = lexicon_.progress(); progress.pending && usesModel(*config_.userMode) && !*config_.pauseEncoding)
+            panel.setAuxDown(Text(std::string(_("Encoding user words")) + " " +
+                std::to_string(progress.total - progress.pending) + "/" + std::to_string(progress.total)));
         else if (s->splitting) panel.setAuxDown(Text(_("Dictionary segmentation")));
     }
     ic->updatePreedit();
@@ -440,6 +469,7 @@ void Engine::update(InputContext *ic) {
         << " historyChars=" << utf8::length(request.history);
     request.invalidPolicy = *config_.invalidInput;
     request.settings = settingsFor(config_, s->pinyin.useShuangpin());
+    request.settings.modelRevision = lexicon_.revision();
     if (s->pinyin.useShuangpin()) {
         request.explicitSyllables = true;
         auto converted = convertShuangpin(request.pinyin, *ime_->shuangpinProfile());
@@ -481,11 +511,12 @@ void Engine::commit(InputContext *ic, const std::string &text, const std::string
     auto *s = state(ic);
     const auto priorHistory = history(ic);
     s->invalidate();
-    if (!pinyin.empty() && *config_.learning && !sensitive(ic)) {
-        auto &count = learned_[pinyin + "\t" + text];
-        count = std::min(count + 1, uint32_t(100000));
-        ime_->dict()->addWord(libime::PinyinDictionary::UserDict, pinyin, text);
-        saveLearning();
+    const bool learn = !pinyin.empty() && *config_.learning && *config_.userMode != UserMode::Disabled && !sensitive(ic);
+    if (learn) {
+        const auto key = pinyin + "\t" + text;
+        const auto found = learned_.find(key);
+        const auto count = found == learned_.end() ? 1 : found->second + (found->second < INT64_MAX);
+        changeWord(key, count);
     }
     recordCommitHistory(ic, priorHistory, text);
     s->pinyin.clear();
@@ -493,6 +524,7 @@ void Engine::commit(InputContext *ic, const std::string &text, const std::string
     s->firstEarlySelection = 0;
     ic->commitString(text);
     render(ic);
+    if (learn) refreshContexts(nullptr, false);
 }
 void Engine::selectEnglish(InputContext *ic, uint64_t generation, size_t index) {
     auto *s = state(ic);
@@ -767,22 +799,42 @@ void Engine::invokeActionImpl(const InputMethodEntry &, InvokeActionEvent &event
     event.filter();
     update(event.inputContext());
 }
+const Configuration *Engine::getConfig() const {
+    auto p = lexicon_.progress();
+    config_.pauseEncoding.status = writeFailed_ ? _("User word changes could not be saved") :
+        !lexicon_.available() ? _("User lexicon unavailable") :
+        lexicon_.failed() ? _("User word encoding failed") :
+        std::to_string(p.total - p.pending) + "/" + std::to_string(p.total) +
+        ", " + _("Unsupported") + " " + std::to_string(p.unsupported);
+    return &config_;
+}
 void Engine::setConfig(const RawConfig &raw) {
     const auto previousScheme = *config_.shuangpin;
-    config_.load(raw, true);
+    loadSettings(config_, raw, true);
     safeSaveAsIni(config_, "conf/phono.conf");
     configChanged(previousScheme != *config_.shuangpin);
 }
 void Engine::configChanged(bool shuangpinChanged) {
+    if (configuredModel_ != *config_.model) {
+        configuredModel_ = *config_.model;
+        lexicon_.invalidateModel();
+    }
+    lexicon_.pause(*config_.pauseEncoding || !*config_.enabled || !usesModel(*config_.userMode) || config_.model->empty());
     ime_->dict()->setFlags(libime::PinyinDictionary::UserDict,
-        *config_.userWordsEnabled ? libime::PinyinDictFlag::NoFlag : libime::PinyinDictFlag::Disabled);
+        usesRules(*config_.userMode) ? libime::PinyinDictFlag::NoFlag : libime::PinyinDictFlag::Disabled);
     if (shuangpinChanged) ime_->setShuangpinProfile(std::make_shared<libime::ShuangpinProfile>(
         static_cast<libime::ShuangpinBuiltinProfile>(*config_.shuangpin)));
-    instance_->inputContextManager().foreach([this](InputContext *ic) {
+    refreshContexts(nullptr, true);
+}
+void Engine::refreshContexts(InputContext *origin, bool configChange) {
+    // Each context owns a separate libime lattice and a candidate generation.
+    // A lexicon edit must not discard unacknowledged surrounding-text history.
+    instance_->inputContextManager().foreach([this, origin, configChange](InputContext *ic) {
         if (ic->property("phonoState")) {
             auto *s = state(ic);
+            if (!configChange && s->pinyin.empty()) return true;
             s->invalidate();
-            s->clearPendingHistory();
+            if (configChange) s->clearPendingHistory();
             if (!s->pinyin.empty()) {
                 const auto cursor = s->pinyin.cursor();
                 const auto begin = s->pinyin.selectedLength();
@@ -792,7 +844,9 @@ void Engine::configChanged(bool shuangpinChanged) {
                 s->pinyin.setCursor(cursor);
             }
             const auto *entry = instance_->inputMethodEntry(ic);
-            if (phonoEntry(entry)) update(ic);
+            const auto list = ic->inputPanel().candidateList();
+            const bool ownsList = list && !list->empty() && dynamic_cast<const Word *>(&list->candidate(0));
+            if (ic == origin || phonoEntry(entry) || (!configChange && ownsList)) update(ic);
         }
         return true;
     });
@@ -801,76 +855,130 @@ void Engine::reloadConfig() {
     const auto previousScheme = *config_.shuangpin;
     RawConfig raw;
     readAsIni(raw, "conf/phono.conf");
-    config_.load(raw);
+    loadSettings(config_, raw);
     configChanged(previousScheme != *config_.shuangpin);
 }
 void Engine::save() {
     safeSaveAsIni(config_, "conf/phono.conf");
-    saveLearning();
-}
-uint32_t Engine::frequency(const std::string &pinyin, const std::string &text) const {
-    const auto it = learned_.find(pinyin + "\t" + text);
-    return it == learned_.end() ? 0 : it->second;
 }
 void Engine::loadLearning() {
-    auto file = openUserData("phono/learning.json");
     try {
-        if (file.isValid()) {
-            InputFDStreamBuf buffer(file.fd());
-            std::istream in(&buffer);
-            learned_ = nlohmann::json::parse(in).at("selections").get<decltype(learned_)>();
-        } else {
-            // Import legacy vocabulary once. Dictionary weights are not selection counts.
-            auto legacy = openUserData("phono/user.dict");
-            if (legacy.isValid()) {
-                InputFDStreamBuf buffer(legacy.fd());
+        auto path = userDatabase();
+        if (!std::filesystem::exists(path)) {
+            auto file = openUserData("phono/learning.json");
+            if (file.isValid()) {
+                InputFDStreamBuf buffer(file.fd());
                 std::istream in(&buffer);
-                libime::PinyinDictionary dictionary;
-                dictionary.load(libime::PinyinDictionary::UserDict, in, libime::PinyinDictFormat::Binary);
-                std::stringstream exported;
-                dictionary.save(libime::PinyinDictionary::UserDict, exported, libime::PinyinDictFormat::Text);
-                std::string line, text, pinyin;
-                while (std::getline(exported, line)) {
-                    std::istringstream fields(line);
-                    if (fields >> std::quoted(text) >> pinyin) learned_[pinyin + "\t" + text] = 1;
+                const auto data = nlohmann::json::parse(in);
+                for (const auto &[key, count] : data.at("selections").items())
+                    if (count.is_number_integer() && count.get<int64_t>() > 0)
+                        learned_[key] = count.get<int64_t>();
+            } else {
+                // Import legacy vocabulary once. Dictionary weights are not selection counts.
+                auto legacy = openUserData("phono/user.dict");
+                if (legacy.isValid()) {
+                    InputFDStreamBuf buffer(legacy.fd());
+                    std::istream in(&buffer);
+                    libime::PinyinDictionary dictionary;
+                    dictionary.load(libime::PinyinDictionary::UserDict, in, libime::PinyinDictFormat::Binary);
+                    std::stringstream exported;
+                    dictionary.save(libime::PinyinDictionary::UserDict, exported, libime::PinyinDictFormat::Text);
+                    std::string line, text, pinyin;
+                    while (std::getline(exported, line)) {
+                        std::istringstream fields(line);
+                        if (fields >> std::quoted(text) >> pinyin) learned_[pinyin + "\t" + text] = 1;
+                    }
                 }
-                saveLearning();
             }
         }
-        for (const auto &[key, count] : learned_) {
-            const auto separator = key.find('\t');
-            if (count && separator != std::string::npos)
-                ime_->dict()->addWord(libime::PinyinDictionary::UserDict, key.substr(0, separator), key.substr(separator + 1));
-        }
-    } catch (const std::exception &e) { FCITX_WARN() << "Phono: " << e.what(); }
+        lexicon_.open(path, learned_);
+        for (const auto &[key, count] : learned_) indexWord(key);
+    } catch (const std::exception &) {
+        learned_.clear();
+        FCITX_WARN() << "Phono: could not load user lexicon";
+    }
 }
-void Engine::saveLearning() {
-    saveUserData("phono/learning.json", [this](int fd) {
-        OutputFDStreamBuf buffer(fd);
-        std::ostream out(&buffer);
-        out << nlohmann::json{{"schema_version", "1.0"}, {"selections", learned_}}.dump(2);
-        out.flush();
-        return static_cast<bool>(out);
+void Engine::indexWord(const std::string &key) {
+    const auto sep = key.find('\t');
+    auto pinyin = key.substr(0, sep);
+    auto word = key.substr(sep + 1);
+    // libime's segmentation expects one full syllable per character.
+    if (utf8::length(word) == 1 + size_t(std::count(pinyin.begin(), pinyin.end(), '\''))) {
+        try {
+            ime_->dict()->addWord(libime::PinyinDictionary::UserDict, pinyin, word);
+            if (ime_->dict()->lookupWord(libime::PinyinDictionary::UserDict, pinyin, word)) return;
+        } catch (const std::exception &) {}
+    }
+    std::erase(pinyin, '\'');
+    literals_[pinyin].push_back(key);
+}
+void Engine::selectLiteral(InputContext *ic, uint64_t generation, const std::string &key) {
+    auto *s = state(ic);
+    if (generation != s->generation || !learned_.contains(key)) return;
+    const auto sep = key.find('\t');
+    const auto reading = s->awaitingModel || s->splitting ? std::string{} : key.substr(0, sep);
+    commit(ic, s->pinyin.selectedSentence() + key.substr(sep + 1), reading);
+}
+bool Engine::forget(InputContext *ic, uint64_t generation, std::string key) {
+    auto *s = state(ic);
+    if (!usesRules(*config_.userMode) || generation != s->generation || !learned_.contains(key)) return false;
+    changeWord(key, 0);
+    refreshContexts(ic, false);
+    return true;
+}
+
+void Engine::changeWord(const std::string &key, int64_t count) {
+    if (!lexicon_.available()) {
+        writeFailed_ = true;
+        return;
+    }
+    // An unrelated completion already in flight must not dismiss an error.
+    writeFailed_ = false;
+    const auto previous = learned_.find(key);
+    auto [it, inserted] = pendingWords_.try_emplace(key, PendingWord{
+        previous == learned_.end() ? 0 : previous->second, 0});
+    ++it->second.outstanding;
+    displayWord(key, count);
+    worker_.persist([this, key, count, alive = alive_] {
+        bool saved = false;
+        try {
+            const auto sep = key.find('\t');
+            saved = lexicon_.change(key.substr(0, sep), key.substr(sep + 1), count);
+        } catch (const std::exception &) {}
+        if (!saved) FCITX_WARN() << "Phono: user lexicon write failed";
+        if (!alive->load()) return;
+        dispatcher_.schedule([this, key, count, saved, alive] {
+            if (!alive->load()) return;
+            // Writes and completions are FIFO. Never undo a newer edit to this key.
+            auto it = pendingWords_.find(key);
+            auto &record = it->second;
+            if (saved) record.confirmed = count;
+            if (--record.outstanding) return;
+            const auto confirmed = record.confirmed;
+            pendingWords_.erase(it);
+            if (!saved) {
+                writeFailed_ = true;
+                displayWord(key, confirmed);
+                refreshContexts(nullptr, false);
+            }
+        });
     });
 }
-bool Engine::forget(InputContext *ic, uint64_t generation, size_t index) {
-    auto *s = state(ic);
-    const auto &candidates = s->pinyin.candidatesToCursor();
-    if (!*config_.userWordsEnabled || generation != s->generation || index >= candidates.size()) return false;
-    const auto text = candidates[index].toString();
-    const auto pinyin = s->pinyin.candidateFullPinyin(candidates[index]);
-    if (!learned_.erase(pinyin + "\t" + text)) return false;
-    s->invalidate();
-    ime_->dict()->removeWord(libime::PinyinDictionary::UserDict, pinyin, text);
-    saveLearning();
-    // Re-decode unchanged input using PinyinContext's existing editing API.
-    const auto cursor = s->pinyin.cursor();
-    const auto begin = s->pinyin.selectedLength();
-    const auto input = s->pinyin.userInput().substr(begin);
-    s->pinyin.erase(begin, s->pinyin.size());
-    s->pinyin.type(input);
-    s->pinyin.setCursor(cursor);
-    update(ic);
-    return true;
+
+void Engine::displayWord(const std::string &key, int64_t count) {
+    if (count) {
+        if (learned_.insert_or_assign(key, count).second) indexWord(key);
+        return;
+    }
+    if (!learned_.erase(key)) return;
+    const auto sep = key.find('\t');
+    const auto text = key.substr(sep + 1);
+    const auto pinyin = key.substr(0, sep);
+    auto flat = pinyin;
+    std::erase(flat, '\'');
+    auto it = literals_.find(flat);
+    if (it == literals_.end() || !std::erase(it->second, key))
+        ime_->dict()->removeWord(libime::PinyinDictionary::UserDict, pinyin, text);
+    else if (it->second.empty()) literals_.erase(it);
 }
 } // namespace phono_fcitx

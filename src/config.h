@@ -14,6 +14,20 @@
 namespace phono_fcitx {
 FCITX_CONFIG_ENUM_NAME_WITH_I18N(InvalidInputPolicy, N_("Pass through"),
                                N_("Delete (show struck-out text)"));
+enum class UserMode { Disabled, Model, Rules, Hybrid };
+FCITX_CONFIG_ENUM_NAME_WITH_I18N(UserMode, N_("Disabled"), N_("Model only"), N_("Rules only"), N_("Hybrid"));
+inline bool usesRules(UserMode mode) { return mode == UserMode::Rules || mode == UserMode::Hybrid; }
+inline bool usesModel(UserMode mode) { return mode == UserMode::Model || mode == UserMode::Hybrid; }
+
+class EncodingOption : public fcitx::Option<bool> {
+public:
+    using fcitx::Option<bool>::Option;
+    mutable std::string status;
+    void dumpDescription(fcitx::RawConfig &raw) const override {
+        fcitx::Option<bool>::dumpDescription(raw);
+        if (!status.empty()) raw.setValueByPath("Description", description() + " (" + status + ")");
+    }
+};
 enum class ShuangpinScheme { Ziranma, MS, Ziguang, ABC, Zhongwenzhixing, PinyinJiajia, Xiaohe };
 FCITX_CONFIG_ENUM_NAME_WITH_I18N(ShuangpinScheme, N_("Natural Code"), N_("Microsoft"),
     N_("Purple Light"), N_("Smart ABC"), N_("Chinese Star"), N_("Pinyin Jiajia"), N_("Xiaohe"));
@@ -44,12 +58,10 @@ FCITX_CONFIGURATION(
     fcitx::Option<bool> enabled{this, "Enabled", _("Enable English words"), true};
     fcitx::Option<int, fcitx::IntConstrain> minLength{this, "MinimumLength", _("Minimum English word length"), 6, {1, 40}};
     fcitx::Option<int, fcitx::IntConstrain> maxDistance{this, "MaximumDistance", _("Maximum English edit distance"), 1, {0, 3}};
-    fcitx::Option<bool> first{this, "BeforeModel", _("Show English words before model results"), true};
 );
 FCITX_CONFIGURATION(
     DictionaryConfig,
     fcitx::Option<EnglishConfig> english{this, "English", _("English dictionary"), {}};
-    fcitx::HiddenOption<std::vector<std::string>> sourceOrder{this, "SourceOrder", "", {"user", "english"}};
 );
 FCITX_CONFIGURATION(
     Config,
@@ -83,10 +95,25 @@ FCITX_CONFIGURATION(
     fcitx::Option<bool> modelInSplitMode{this, "ModelInSplitMode", _("Use the model during segmentation"), true};
     fcitx::Option<bool> learnSplitWords{this, "LearnSplitWords", _("Learn phrases completed during segmentation"), true};
     fcitx::Option<bool> learning{this, "Learning", _("Learn from dictionary selections"), true};
+    fcitx::OptionWithAnnotation<UserMode, UserModeI18NAnnotation> userMode{
+        this, "UserWordMode", _("User word recall"), UserMode::Hybrid};
+    EncodingOption pauseEncoding{this, "PauseEncoding", _("Pause user word encoding"), false};
+    fcitx::Option<int, fcitx::IntConstrain> modelWeight{this, "ModelWeight", _("Model weight"), 100, {0, 10000}};
+    fcitx::Option<int, fcitx::IntConstrain> userWeight{this, "UserWeight", _("User word weight"), 40, {0, 10000}};
+    fcitx::Option<int, fcitx::IntConstrain> englishWeight{this, "EnglishWeight", _("English weight"), 20, {0, 10000}};
+    fcitx::Option<int, fcitx::IntConstrain> nativeWeight{this, "NativeWeight", _("Traditional dictionary weight"), 0, {0, 10000}};
     fcitx::Option<bool> userWordsExactOnly{this, "UserWordsExactOnly", _("Prioritize user words only for exact matches"), true};
-    fcitx::Option<bool> userWordsEnabled{this, "UserWordsEnabled", _("Enable user words"), true};
-    fcitx::Option<bool> userWordsFirst{this, "UserWordsFirst", _("Show user words before model results"), true};
 );
+
+inline void loadSettings(Config &config, const fcitx::RawConfig &raw, bool partial = false) {
+    config.load(raw, partial);
+    if (auto old = raw.valueByPath("UserWordsEnabled"); old && !raw.valueByPath("UserWordMode"))
+        config.userMode.setValue(*old == "False" ? UserMode::Disabled : UserMode::Hybrid);
+    if (auto old = raw.valueByPath("UserWordsFirst"); old && !raw.valueByPath("UserWeight"))
+        config.userWeight.setValue(*old == "True" ? 140 : 40);
+    if (auto old = raw.valueByPath("DefaultDictionary/English/BeforeModel"); old && !raw.valueByPath("EnglishWeight"))
+        config.englishWeight.setValue(*old == "True" ? 120 : 20);
+}
 
 inline Settings settingsFor(const Config &config, bool shuangpin = false) {
     using nlohmann::json;
@@ -105,6 +132,6 @@ inline Settings settingsFor(const Config &config, bool shuangpin = false) {
         {"segment_mode", "safe"}, {"use_segmenter", !shuangpin},
         {"repair", false}, {"max_pinyin_chars", *config.maxChars}}}};
     engine["dictionaries"] = *config.dictionaries;
-    return {*config.model, engine.dump(), context.dump(), *config.contextSlots};
+    return {*config.model, engine.dump(), context.dump(), *config.contextSlots, usesModel(*config.userMode)};
 }
 } // namespace phono_fcitx
