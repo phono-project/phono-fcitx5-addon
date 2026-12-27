@@ -906,7 +906,8 @@ void Engine::indexWord(const std::string &key) {
     if (utf8::length(word) == 1 + size_t(std::count(pinyin.begin(), pinyin.end(), '\''))) {
         try {
             ime_->dict()->addWord(libime::PinyinDictionary::UserDict, pinyin, word);
-            if (ime_->dict()->lookupWord(libime::PinyinDictionary::UserDict, pinyin, word)) return;
+            // Invalid full pinyin throws during addWord, including on libime 1.1.5.
+            return;
         } catch (const std::exception &) {}
     }
     std::erase(pinyin, '\'');
