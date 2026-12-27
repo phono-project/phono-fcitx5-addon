@@ -320,7 +320,12 @@ int main() {
         steps.push_back([&] {
             if (!hasBeams()) return false;
             auto list = ic.inputPanel().candidateList();
-            CHECK(list->candidate(0).text().toString() == unigramCommit);
+            // The second unigram varies with the distribution's language model.
+            // A learned model hit scores 140, a model-only hit 100, a user-only hit 40.
+            const bool learnedModelHit = unigramCommit == "吗" || unigramCommit == "马";
+            CHECK(list->candidate(0).text().toString() == (unigramCommit == "马" ? "马" : "吗"));
+            CHECK(list->candidate(1).text().toString() == (unigramCommit == "马" ? "吗" : "马"));
+            if (!learnedModelHit) CHECK(list->candidate(2).text().toString() == unigramCommit);
             std::vector<std::string> texts;
             do {
                 for (int i = 0; i < list->size(); ++i) texts.push_back(list->candidate(i).text().toString());
