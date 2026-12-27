@@ -29,6 +29,8 @@ struct Settings {
     std::string engineJson;
     std::string contextJson;
     int slots = 4;
+    bool useLexicon = false;
+    uint64_t modelRevision = 0;
     bool operator==(const Settings &) const = default;
 };
 struct Request {
@@ -53,10 +55,11 @@ struct Result {
     std::vector<std::string> segments;
 };
 
-// All core handles live on this single worker. No UI object crosses threads.
+// The inference worker owns engine, context and session handles. No UI object crosses threads.
+class Lexicon;
 class Core {
 public:
-    Core();
+    explicit Core(Lexicon *lexicon = nullptr);
     ~Core();
     Result infer(const Request &);
 private:
@@ -71,6 +74,8 @@ public:
     explicit Worker(Inference inference);
     ~Worker();
     void submit(Request request, Completion completion);
+    // Ordered writes run before the next inference and drain on shutdown.
+    void persist(std::function<void()> write);
     void stop();
 private:
     struct Job { Request request; Completion completion; };
@@ -79,6 +84,7 @@ private:
     std::mutex mutex_;
     std::condition_variable wake_;
     std::deque<Job> pending_;
+    std::deque<std::function<void()>> writes_;
     Cancellation running_;
     uint64_t runningContext_ = 0;
     bool stopping_ = false;

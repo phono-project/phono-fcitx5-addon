@@ -33,12 +33,27 @@ void Worker::submit(Request request, Completion completion) {
     }
     wake_.notify_one();
 }
+void Worker::persist(std::function<void()> write) {
+    {
+        std::lock_guard lock(mutex_);
+        if (stopping_) throw std::logic_error("Worker has stopped");
+        writes_.push_back(std::move(write));
+    }
+    wake_.notify_one();
+}
 void Worker::run() {
     for (;;) {
         Job job;
         {
             std::unique_lock lock(mutex_);
-            wake_.wait(lock, [&] { return stopping_ || !pending_.empty(); });
+            wake_.wait(lock, [&] { return stopping_ || !writes_.empty() || !pending_.empty(); });
+            if (!writes_.empty()) {
+                auto write = std::move(writes_.front());
+                writes_.pop_front();
+                lock.unlock();
+                write();
+                continue;
+            }
             if (stopping_) return;
             job = std::move(pending_.front());
             pending_.pop_front();

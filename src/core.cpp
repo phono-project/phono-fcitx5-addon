@@ -1,4 +1,5 @@
 #include "worker.h"
+#include "lexicon.h"
 #include "presentation.h"
 #include <phono_api.h>
 #include <nlohmann/json.hpp>
@@ -22,21 +23,32 @@ struct Generated {
     ~Generated() { phono_generate_result_free(&value); }
 };
 struct Handles {
-    phono_engine *engine = nullptr;
+    std::shared_ptr<phono_engine> engine;
+    std::string engineJson;
+    bool supports(const Request &request) const {
+        if (engineJson == request.settings.engineJson) return true;
+        // Shuangpin supplies exact syllables. It never calls the segmenter,
+        // but can keep an already-loaded full-pinyin engine and dictionary.
+        if (!request.explicitSyllables) return false;
+        auto requested = nlohmann::json::parse(request.settings.engineJson);
+        requested["tokenizer"]["use_segmenter"] = true;
+        return requested.dump() == engineJson;
+    }
     phono_context_manager *manager = nullptr;
     phono_session *session = nullptr;
     ~Handles() {
         phono_session_destroy(session);
         phono_context_manager_destroy(manager);
-        phono_engine_destroy(engine);
     }
 };
 }
 struct Core::Impl {
     std::unique_ptr<Handles> handles;
     Settings settings;
+    Lexicon *lexicon = nullptr;
+    bool attached = false;
 };
-Core::Core() : impl_(std::make_unique<Impl>()) {}
+Core::Core(Lexicon *lexicon) : impl_(std::make_unique<Impl>()) { impl_->lexicon = lexicon; }
 Core::~Core() = default;
 Result Core::infer(const Request &request) {
     Result result;
@@ -44,15 +56,34 @@ Result Core::infer(const Request &request) {
     if (!impl_->handles || !(request.settings == impl_->settings)) {
         // Build the replacement before releasing the previous working engine.
         auto next = std::make_unique<Handles>();
-        check(phono_engine_create(request.settings.model.c_str(),
-                                  request.settings.engineJson.c_str(), &next->engine));
-        check(phono_context_manager_create(next->engine,
-                    request.settings.contextJson.c_str(), request.settings.slots, &next->manager));
-        check(phono_session_create(next->engine, request.settings.contextJson.c_str(), &next->session));
+        const auto &settings = request.settings;
+        if (impl_->handles && impl_->settings.model == settings.model &&
+            impl_->settings.modelRevision == settings.modelRevision &&
+            impl_->handles->supports(request)) {
+            next->engine = impl_->handles->engine;
+            next->engineJson = impl_->handles->engineJson;
+        } else {
+            phono_engine *engine = nullptr;
+            check(phono_engine_create(settings.model.c_str(), settings.engineJson.c_str(), &engine));
+            next->engine.reset(engine, phono_engine_destroy);
+            next->engineJson = settings.engineJson;
+        }
+        check(phono_context_manager_create(next->engine.get(), settings.contextJson.c_str(),
+                                           settings.slots, &next->manager));
+        check(phono_session_create(next->engine.get(), settings.contextJson.c_str(), &next->session));
+        if (request.cancelled->load()) return result;
         impl_->handles = std::move(next);
-        impl_->settings = request.settings;
+        impl_->settings = settings;
+        impl_->attached = false;
     }
     auto &h = *impl_->handles;
+    // Preserve model inference during storage failures. Retry the binding on
+    // the next request, without rebuilding the engine or reusing a stale index.
+    if (request.settings.useLexicon && impl_->lexicon &&
+        (!impl_->attached || impl_->lexicon->failed())) {
+        impl_->attached = impl_->lexicon->attach(h.engine.get(), h.session, request.settings.modelRevision);
+        if (!impl_->attached) check(phono_session_set_lexicon(h.session, nullptr));
+    }
     if (request.cancelled->load()) return result;
     result.beamSize = phono_session_beam_size(h.session);
     std::vector<int32_t> pinyin;
@@ -62,7 +93,7 @@ Result Core::infer(const Request &request) {
         for (const auto &syllable : request.syllables) {
             int32_t id = -1;
             for (const auto &alternative : syllable.alternatives) {
-                id = phono_tokenizer_find_pinyin_id_exact(h.engine, alternative.c_str());
+                id = phono_tokenizer_find_pinyin_id_exact(h.engine.get(), alternative.c_str());
                 if (id >= 0) { result.segments.push_back(alternative); break; }
             }
             if (id < 0) {
@@ -79,7 +110,7 @@ Result Core::infer(const Request &request) {
     } else {
         char *raw = nullptr;
         result.usedSegmentation = true;
-        const auto status = phono_engine_segment_pinyin(h.engine,
+        const auto status = phono_engine_segment_pinyin(h.engine.get(),
             nlohmann::json{{"schema_version", "1.0"}, {"input", request.pinyin}}.dump().c_str(), &raw);
         Buffer<char> segmentation(raw);
         if (status == PHONO_PINYIN_LIMIT_EXCEEDED) return result;
@@ -104,7 +135,7 @@ Result Core::infer(const Request &request) {
     }
     int32_t *rawIds = nullptr;
     int32_t count = 0;
-    check(phono_tokenizer_encode_context(h.engine, request.history.c_str(), &rawIds, &count));
+    check(phono_tokenizer_encode_context(h.engine.get(), request.history.c_str(), &rawIds, &count));
     Buffer<int32_t> ids(rawIds);
     // Pass the same surrounding-text snapshot to both calls. The core owns
     // token limits, BOS, sliding and alignment with previously committed KV.

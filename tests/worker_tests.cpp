@@ -56,7 +56,11 @@ int main() {
         std::atomic_bool delivered{false};
         cancelling.submit(Request{}, [&](Result) { delivered.store(true); });
         CHECK(active.get_future().wait_for(2s) == std::future_status::ready);
+        std::vector<int> writes;
+        for (int i = 0; i < 4; ++i)
+            cancelling.persist([&, i] { writes.push_back(i); });
         cancelling.stop();
+        CHECK((writes == std::vector<int>{0, 1, 2, 3}));
         CHECK(!delivered.load());
     } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
 }
