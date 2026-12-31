@@ -57,20 +57,28 @@ std::filesystem::path userDatabase() {
 }
 class Word : public CandidateWord {
 public:
-    Word(Engine *engine, const State &state, Action action, Text text)
-        : CandidateWord(std::move(text)), engine_(engine), page_(state.page), generation_(state.generation), action_(std::move(action)) {}
+    Word(Engine *engine, const State &state, Action action, Text text,
+         bool blockMouseSelection)
+        : CandidateWord(std::move(text)), engine_(engine), page_(state.page),
+          generation_(state.generation), action_(std::move(action)),
+          blockMouseSelection_(blockMouseSelection) {}
     void select(InputContext *ic) const override {
-        if (!current(ic)) return;
-        if (action_.source == Source::English) engine_->selectEnglish(ic, generation_, action_.index);
-        else if (action_.source == Source::Literal) engine_->selectLiteral(ic, generation_, action_.userKey);
-        else engine_->select(ic, generation_, action_.source == Source::Model, action_.index);
+        if (blockMouseSelection_) return;
+        activate(ic);
     }
+    void selectFromKeyboard(InputContext *ic) const { activate(ic); }
     bool forget(InputContext *ic) const {
         if (action_.userKey.empty()) return false;
         if (current(ic)) engine_->forget(ic, generation_, action_.userKey);
         return true; // A stale or failed forget must never edit the raw input.
     }
 private:
+    void activate(InputContext *ic) const {
+        if (!current(ic)) return;
+        if (action_.source == Source::English) engine_->selectEnglish(ic, generation_, action_.index);
+        else if (action_.source == Source::Literal) engine_->selectLiteral(ic, generation_, action_.userKey);
+        else engine_->select(ic, generation_, action_.source == Source::Model, action_.index);
+    }
     bool current(InputContext *ic) const {
         auto page = page_.lock();
         return page && page->context == ic;
@@ -79,6 +87,7 @@ private:
     std::weak_ptr<CandidatePage> page_;
     uint64_t generation_;
     Action action_;
+    bool blockMouseSelection_;
 };
 std::string tail(const std::string &text, size_t limit) {
     const auto length = utf8::lengthValidated(text);
@@ -418,7 +427,8 @@ void Engine::render(InputContext *ic) {
             case Source::English: text = Text(s->english[i]); break;
             case Source::Literal: text = Text(action.userKey.substr(action.userKey.find('\t') + 1)); break;
             }
-            list->append<Word>(this, *s, action, std::move(text));
+            list->append<Word>(this, *s, action, std::move(text),
+                               *config_.blockMouseSelection);
         }
         if (!list->empty()) list->setGlobalCursorIndex(0);
         panel.setCandidateList(std::move(list));
@@ -652,7 +662,11 @@ void Engine::keyEvent(const InputMethodEntry &, KeyEvent &event) {
     auto list = ic->inputPanel().candidateList();
     auto choose = [&](int index) {
         if (!list || index < 0 || index >= list->size()) return false;
-        list->candidate(index).select(ic);
+        const auto &candidate = list->candidate(index);
+        if (const auto *word = dynamic_cast<const Word *>(&candidate))
+            word->selectFromKeyboard(ic);
+        else
+            candidate.select(ic);
         return true;
     };
     if (sym >= FcitxKey_1 && sym <= FcitxKey_9) {

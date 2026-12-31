@@ -21,6 +21,9 @@ msgstr "啟用 Phono 模型"
 msgid "Show preedit"
 msgstr "顯示預編輯框"
 
+msgid "Block mouse candidate selection"
+msgstr "屏蔽滑鼠選擇候選"
+
 msgid "Use unigram probabilities for a single syllable without context"
 msgstr "無上下文單字使用一元詞機率"
 

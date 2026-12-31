@@ -397,6 +397,22 @@ int main() {
             });
         instance.eventLoop().exec();
         if (!failure.empty()) throw std::runtime_error(failure);
+        reset();
+        config.setValueByPath("Enabled", "False");
+        config.setValueByPath("BlockMouseSelection", "True");
+        engine.setConfig(config);
+        type("ma");
+        auto mouseBlockedList = ic.inputPanel().candidateList();
+        CHECK(mouseBlockedList && !mouseBlockedList->empty());
+        const auto mouseBlockedCommit =
+            mouseBlockedList->candidate(0).text().toStringForCommit();
+        const auto mouseBlockedBefore = ic.committed;
+        mouseBlockedList->candidate(0).select(&ic);
+        CHECK(ic.committed == mouseBlockedBefore);
+        CHECK(!engine.state(&ic)->pinyin.empty());
+        CHECK(key(FcitxKey_space));
+        CHECK(ic.committed == mouseBlockedBefore + mouseBlockedCommit);
+        CHECK(engine.state(&ic)->pinyin.empty());
         // Native decimal parameters reject invalid text before it reaches JSON.
         DecimalConstrain decimal{0, 1};
         for (const auto *value : {"0", "1", "0.25", "2.5e-1"}) CHECK(decimal.check(value));
@@ -405,6 +421,7 @@ int main() {
         CHECK(parseDecimal("2.5e-1").value() == 0.25);
         Config native;
         CHECK(*native.preferUnigram);
+        CHECK(!*native.blockMouseSelection);
         RawConfig invalid; invalid.setValueByPath("TrialRatio", "nan"); native.load(invalid, true);
         CHECK(*native.trialRatio == "0.25");
         CHECK(nlohmann::json::parse(settingsFor(native).contextJson).at("beam_size") == 3);
