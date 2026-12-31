@@ -68,6 +68,8 @@ FCITX_CONFIGURATION(
     fcitx::Option<DictionaryConfig> dictionary{this, "DefaultDictionary", _("Default dictionary"), {}};
     fcitx::Option<bool> enabled{this, "Enabled", _("Enable Phono model"), true};
     fcitx::Option<bool> showPreedit{this, "ShowPreedit", _("Show preedit"), false};
+    fcitx::Option<bool> blockMouseSelection{
+        this, "BlockMouseSelection", _("Block mouse candidate selection"), false};
     fcitx::Option<bool> preferUnigram{this, "PreferUnigramSingleSyllable", _("Use unigram probabilities for a single syllable without context"), true};
     fcitx::Option<std::string> model{this, "ModelDirectory", _("Model package directory"), ""};
     fcitx::Option<std::vector<std::string>> dictionaries{this, "DictionaryDirectories", _("Dictionary package directories"), {}};

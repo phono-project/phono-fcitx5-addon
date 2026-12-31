@@ -61,6 +61,10 @@ On Linux, Phono settings normally live in `~/.config/fcitx5/conf/phono.conf`, wi
 
 “Show preedit” is disabled by default, hiding uncommitted text in the application input field while keeping pinyin in the candidate window. When enabled, applications that support embedded preedit display the text in the input field instead of duplicating the pinyin in the candidate window; other applications continue to show it in the candidate window.
 
+「屏蔽鼠标选择候选」默认关闭。开启后，鼠标点击候选不会上屏或改变组合区；数字键、Space、Enter 和键盘候选导航不受影响。
+
+“Block mouse candidate selection” is disabled by default. When enabled, clicking a candidate does not commit it or change the composition; number keys, Space, Enter, and keyboard candidate navigation remain available.
+
 输入拼音后先显示传统候选，模型结果就绪后合并。默认权重为模型 100、用户词 40、英文 20、传统词典 0。相同上屏文本且消耗相同输入的候选按来源累加权重，同分时依次比较用户词频序、模型序、英文序及传统词典序。翻页或移动光标时冻结列表。
 
 Traditional candidates appear first while the model runs. Default weights are 100 for model results, 40 for user words, 20 for English and 0 for the traditional dictionary. Matches with identical committed text and input consumption combine their source weights. Ties follow user frequency, model, English and traditional order. Navigation freezes the list.
